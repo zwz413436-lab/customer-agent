@@ -1,0 +1,96 @@
+# pyproject.toml — Python 端 agent 模块依赖
+# 锁版本: langchain==0.3.x + langgraph==0.2.x (R3 风险: LangChain 升级频繁)
+# Python 3.12+
+
+[project]
+name = "after-service-agent"
+version = "0.1.0"
+description = "LangChain + LangGraph + FastAPI agent module for after-service-tool"
+requires-python = ">=3.12"
+dependencies = [
+    # Web
+    "fastapi==0.115.0",
+    "uvicorn[standard]==0.32.0",
+    "python-multipart==0.0.12",  # file upload 兼容
+
+    # LangChain + LangGraph
+    "langchain==0.3.7",
+    "langchain-core==0.3.21",
+    "langchain-openai==0.2.6",
+    "langgraph==0.2.45",
+    "langgraph-checkpoint-sqlite==2.0.3",
+
+    # Pydantic
+    "pydantic==2.9.2",
+    "pydantic-settings==2.6.1",
+
+    # HTTP
+    "httpx==0.27.2",  # 调 Lingxing / 飞书 webhook
+    "tenacity==9.0.0",  # 重试
+
+    # Scheduling
+    "apscheduler==3.10.4",
+
+    # Observability (demo)
+    "langfuse>=2.6.0,<3",
+    "ragas>=0.2.10,<0.3",
+    "datasets>=2.20.0,<4",
+    # RAGAS 0.2 imports langchain_community.chat_models.*; the 0.4+ rewrite
+    # moved every chat model to its own package and breaks that import chain.
+    "langchain-community==0.3.7",
+
+    # RAG 运行时 (本地 bge-m3 + Milvus + PG metadata)
+    # torch: CPU wheel 即可 — 用 `pip install torch --index-url https://download.pytorch.org/whl/cpu`
+    "torch>=2.6",  # transformers 4.57 requires >=2.6 for local .bin checkpoints
+    "transformers==4.57.6",
+    "pymilvus>=2.4",
+    "psycopg[binary]>=3.1",  # pg_store.py 优先 psycopg3, 兜底 psycopg2
+    # PDF Layout parsing: matching versions are required by PyMuPDF4LLM.
+    "pymupdf==2.1",
+    "pymupdf4llm==2.1",
+    "pymupdf-layout==2.1",  # header/footer detection and multi-column layout
+    "rapidocr==3.10.0",  # CPU OCR for scanned/mixed PDFs; bundled Chinese/English models
+
+    # RAG 预留 (未来)
+    # bge-m3 候选: 用户后续装
+    # "sentence-transformers==3.2.1",
+
+    # Utilities
+    "python-dotenv==1.0.1",
+    "openpyxl>=3.1,<4",  # XLSX schema inspection and product issue preview
+    "loguru==0.7.2",  # 比 stdlib logging 好用
+]
+
+[project.optional-dependencies]
+dev = [
+    "pytest==8.3.3",
+    "pytest-asyncio==0.24.0",
+    "pytest-mock==3.14.0",
+    "httpx==0.27.2",  # TestClient
+    "ruff==0.7.2",  # linter
+    "mypy==1.13.0",  # type check
+]
+bge = [
+    "sentence-transformers==3.2.1",
+    "torch>=2.6",  # 或 mps 加速
+]
+
+[build-system]
+requires = ["hatchling"]
+build-backend = "hatchling.build"
+
+[tool.hatch.build.targets.wheel]
+packages = ["app", "graph", "api", "scheduler", "rag", "scripts"]
+
+[tool.ruff]
+line-length = 100
+target-version = "py312"
+
+[tool.ruff.lint]
+select = ["E", "F", "I", "N", "W", "UP", "B", "C4", "SIM"]
+ignore = ["E501"]  # line too long (我们用 100 但允许 120)
+
+[tool.pytest.ini_options]
+testpaths = ["tests"]
+python_files = "test_*.py"
+asyncio_mode = "auto"

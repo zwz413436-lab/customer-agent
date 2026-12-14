@@ -1,0 +1,54 @@
+<!doctype html>
+<html lang="zh-CN"><head><meta charset="utf-8"><meta name="viewport" content="width=device-width,initial-scale=1"><meta name="color-scheme" content="light"><title>售后 Agent · Debug Workbench</title><link rel="stylesheet" href="/assets/service-sandbox.css"></head><body>
+<header class="top-header">
+ <div class="brand"><span class="brand-mark" aria-hidden="true">A_</span><div><h1>售后 Agent <span>Workbench</span></h1><span class="brand-caption">SERVICE OPERATIONS / DEBUGGER</span></div></div><span class="env-badge">● ISOLATED TEST</span>
+ <div class="header-case"><span class="eyebrow">ACTIVE CASE</span><span id="active-case">连接中…</span></div>
+ <div class="header-actions"><button id="reader-focus" aria-pressed="false" title="展开邮件阅读与回复区域">专注邮件</button><button id="run" class="primary" title="处理当前来信">▶ Run</button><button id="rerun" title="重新执行当前来信，遵循后端幂等规则">↻ Rerun</button><button id="refresh" title="刷新当前记录">⟳ Refresh</button></div>
+</header>
+<div class="run-strip"><span class="connection"><i id="connection-dot"></i><span id="connection-state">Connecting</span></span><label for="run-history">RUN</label><select id="run-history" aria-label="选择执行记录"><option value="">暂无 Run 记录</option></select><span id="run-state" class="state-pill">IDLE</span><span id="run-duration" class="mono">—</span><span class="strip-end">LOCAL SANDBOX / <span id="model-name">—</span></span></div>
+<main class="workspace">
+ <aside class="explorer" aria-label="Left Explorer">
+  <div class="region-title"><h2>Explorer</h2><span class="eyebrow" id="case-count">0 CASES</span><button id="new-case" class="small" title="创建独立测试用例">＋ 新建</button></div>
+  <div class="explorer-search"><label class="sr-only" for="case-search">搜索测试用例</label><input id="case-search" type="search" placeholder="搜索用例 / SKU…" autocomplete="off"></div>
+  <label class="sr-only" for="conversation">测试场景</label><select id="conversation" class="sr-only" disabled></select>
+  <div class="section-label"><span>⌄ TEST CASES</span><span>.test</span></div><nav id="case-list" class="case-list" aria-label="测试用例列表"></nav>
+  <div class="section-label"><span>CUSTOMER MESSAGES</span><span id="message-count">0</span></div><p id="order" class="hint order-summary"></p><div id="messages" class="messages"></div>
+  <div class="composer"><label for="message">测试消息 <span>NEW INBOUND</span></label><textarea id="message" rows="4" placeholder="输入客户的新一轮来信…"></textarea><div class="quick-title">快捷测试语句</div><div class="quick-actions"><button id="feedback-pending">还没检查</button><button id="feedback-load">本轮结果</button><button id="feedback-working">恢复可用</button></div><button id="submit" class="primary wide">↑ 提交来信并运行</button><p class="hint">仅写入隔离测试库，不向客户发送邮件。</p></div>
+ </aside>
+ <section class="editor" aria-label="Center Editor">
+  <div class="editor-tabs" role="tablist" aria-label="调试视图"><button id="tab-overview" role="tab" aria-selected="true" aria-controls="view-overview" data-tab="overview">◈ Overview</button><button id="tab-trace" role="tab" aria-selected="false" aria-controls="view-trace" data-tab="trace" tabindex="-1">⑂ Agent Trace <span id="trace-count">0</span></button><button id="tab-rag" role="tab" aria-selected="false" aria-controls="view-rag" data-tab="rag" tabindex="-1">▤ RAG Retrieval <span id="rag-count">0</span></button><button id="tab-logs" role="tab" aria-selected="false" aria-controls="view-logs" data-tab="logs" tabindex="-1">≡ Logs</button></div>
+  <div class="editor-body">
+   <section id="view-overview" class="tab-panel" role="tabpanel" aria-labelledby="tab-overview">
+    <div class="page-heading"><div><span class="eyebrow">RUN OVERVIEW</span><h2>工单处理概览</h2></div><span id="overview-stage" class="state-pill">待运行</span></div>
+    <p id="saved-snapshot-note" class="snapshot-note hint"></p>
+    <section class="surface customer-reader"><div class="surface-heading"><h3><i class="accent-dot"></i> 客户来信 <span class="hint">Customer Message</span></h3><span id="reader-message-meta" class="hint"></span></div><div id="customer-message-reader" class="message-reader">请选择一封来信。</div><div class="reader-foot hint">左侧点击历史消息，可在此展开阅读。</div></section>
+    <details class="surface diagnosis-summary"><summary>意图、产品与 AI 处理结果 <span>展开查看分类、订单、路由和审核状态</span></summary><div id="overview-fields" class="overview-fields"></div><div class="surface-heading"><h3><i class="accent-dot"></i> AI Processing Result</h3><span class="eyebrow">ROUTING &amp; DIAGNOSIS</span></div><div id="processing-result" class="processing-result"></div></details>
+    <section class="surface reply-surface"><div class="surface-heading"><h3><span class="accent-text">✦</span> AI Generated Reply</h3><span id="draft-indicator" class="eyebrow">SAVED</span></div><div class="reply-toolbar"><span class="hint">客户回复草稿</span><div><button id="regenerate" class="small">↻ 重新生成</button><button id="copy-draft" class="small">复制</button><button id="review-focus" class="small">审核 ↗</button><button id="delivery" class="small primary" disabled>发送（模拟）</button></div></div><label for="draft" class="sr-only">可编辑草稿</label><textarea id="draft" placeholder="运行后展示草稿；需要人工审核的事项可能没有客户回复。" spellcheck="false"></textarea><div class="reply-foot"><span>可编辑 · 审核前不会发送</span><span id="draft-length">0 characters</span></div><p id="draft-warning" class="hint"></p></section>
+    <details class="surface full-record"><summary>完整业务工单 <span>匹配记录、步骤进度、原始依据与技术详情</span></summary><div id="workcard"></div></details>
+   </section>
+   <section id="view-trace" class="tab-panel" role="tabpanel" aria-labelledby="tab-trace" hidden><div class="page-heading"><div><span class="eyebrow">EXECUTION PATH</span><h2>Agent Trace</h2></div><span id="trace-total" class="mono"></span></div><p class="hint">仅展示本次实际执行的节点。选择节点，在右侧检查 Input / Output。</p><div id="trace-list" class="trace-list"></div><details class="surface"><summary>工单快照中的历史耗时</summary><pre id="legacy-timings"></pre></details></section>
+   <section id="view-rag" class="tab-panel" role="tabpanel" aria-labelledby="tab-rag" hidden><div class="page-heading"><div><span class="eyebrow">KNOWLEDGE &amp; CITATIONS</span><h2>RAG Retrieval</h2></div><span id="citation-status" class="state-pill">—</span></div><p class="hint">保留来源原文、版本、适用范围与模板原问题/原答；召回不代表业务措施已获批准。</p><div id="rag-results"></div><details class="surface"><summary>检索与分类原始快照</summary><pre id="rag-raw"></pre></details></section>
+   <section id="view-logs" class="tab-panel" role="tabpanel" aria-labelledby="tab-logs" hidden><div class="page-heading"><div><span class="eyebrow">RUN DIAGNOSTICS</span><h2>Logs</h2></div><button id="open-console">打开 Debug Console</button></div><div id="logs-main" class="log-list"></div><details class="surface"><summary>当前 Run 原始数据（可导出）</summary><pre id="run-raw"></pre></details></section>
+  </div>
+ </section>
+ <aside class="inspector" aria-label="Right Inspector"><div class="region-title"><h2>Inspector</h2><span class="eyebrow">DETAILS</span></div>
+  <details open class="inspector-module"><summary>Context <span>01</span></summary><div id="context"></div></details>
+  <details open class="inspector-module"><summary>Evidence <span id="evidence-count">0</span></summary><div id="evidence"></div></details>
+  <details open class="inspector-module" id="node-module"><summary>Node Detail <span>03</span></summary><div id="node-detail"><p class="hint">在 Agent Trace 中选择一个节点。</p></div></details>
+  <details open class="inspector-module" id="review-module"><summary>Human Review <span id="review-status">—</span></summary><p class="hint">本地填写审核人，审核与模拟送达分别记录。</p><div id="human-review"><p class="hint">运行后显示审核操作。</p></div></details>
+ </aside>
+</main>
+<section id="debug-console" class="debug-console" aria-label="Bottom Debug Console"><div class="console-heading"><button id="console-toggle" aria-expanded="false" aria-controls="console-body">⌃ Debug Console <span id="log-count">0</span></button><div class="console-summary"><span class="log-level INFO">INFO <b id="info-count">0</b></span><span class="log-level WARN">WARN <b id="warn-count">0</b></span><span class="log-level ERROR">ERROR <b id="error-count">0</b></span></div><div id="status" role="status" aria-live="polite">正在连接测试工作台…</div></div><div id="console-body" hidden><div class="console-filters"><label class="sr-only" for="log-level">日志等级</label><select id="log-level"><option value="">全部等级</option><option>INFO</option><option>WARN</option><option>ERROR</option></select><label class="sr-only" for="log-search">日志搜索</label><input id="log-search" type="search" placeholder="搜索日志…"><label class="sr-only" for="log-node">节点筛选</label><select id="log-node"><option value="">全部节点</option></select><button id="copy-logs">复制日志</button><button id="export-logs">导出 JSON</button></div><div id="logs-console" class="log-list"></div></div></section>
+<footer><span><i class="accent-dot"></i> 本地隔离环境</span><span id="environment">不执行退款、补发、折扣或客户邮件发送。</span><span class="footer-end">AGENT DEBUGGER · UTF-8</span></footer>
+<dialog id="new-case-dialog" aria-labelledby="new-case-heading">
+ <form id="new-case-form"><div class="dialog-heading"><div><span class="eyebrow">NEW TEST CASE</span><h2 id="new-case-heading">新建测试用例</h2></div></div>
+ <p class="hint">创建独立会话，保存后由你点击 Run。不会自动调用模型或发送邮件。</p>
+ <label for="new-case-title">用例名称</label><input id="new-case-title" name="title" required maxlength="100" placeholder="例如：120W 所有模式灯不亮" autofocus>
+ <label for="new-case-body">客户首封来信</label><textarea id="new-case-body" name="body" required maxlength="12000" rows="7" placeholder="粘贴或输入待测试的客户来信。型号和订单号可以直接写在正文里。"></textarea>
+ <label class="checkbox-label"><input id="new-case-order-toggle" type="checkbox">注入模拟订单信息（可选）</label>
+ <p class="hint">默认不补充订单。勾选后，Agent 会读取你指定的模拟商品和订单，适合测试订单已核验的路径；不查询真实订单。</p>
+ <fieldset id="new-case-order-fields" hidden disabled><legend>模拟订单上下文</legend><label for="new-case-sku">商品 SKU</label><input id="new-case-sku" list="new-case-products" required maxlength="120" placeholder="例如：LVT-MH-120W" autocomplete="off"><datalist id="new-case-products"></datalist><label for="new-case-order">模拟订单号</label><input id="new-case-order" maxlength="100" placeholder="留空自动生成 TEST-…"><p class="hint">此处只建立模拟订单；收货时间及保修资格仍不作假设。</p></fieldset>
+ <p id="new-case-error" class="dialog-error" role="alert"></p><div class="dialog-actions"><button id="new-case-cancel" type="button">取消</button><button id="create-case-submit" type="submit" class="primary">创建用例</button></div>
+ </form>
+</dialog>
+<script src="/assets/order-items.js"></script><script src="/assets/reply-format.js"></script><script src="/assets/image-viewer.js"></script><script src="/assets/service-workcard.js"></script><script src="/assets/service-debug-view.js"></script><script src="/assets/manual-attachments.js"></script><script src="/assets/manual-workbench.js"></script><script src="/assets/service-sandbox.js"></script></body></html>

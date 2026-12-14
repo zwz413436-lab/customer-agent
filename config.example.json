@@ -1,0 +1,10 @@
+{
+  "server": {
+    "port": 3000,
+    "host": "127.0.0.1"
+  },
+  "imap": {
+    "sync_interval_minutes": 15,
+    "initial_sync_delay_seconds": 5
+  }
+}

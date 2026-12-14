@@ -1,0 +1,43 @@
+<!doctype html>
+<html lang="zh-CN">
+<head>
+  <meta charset="utf-8">
+  <meta name="viewport" content="width=device-width, initial-scale=1">
+  <title>每日审阅 · 质量评测工作台</title>
+  <link rel="stylesheet" href="/frontend/daily-mail-review.css">
+  <script defer src="/frontend/xlsx.full.min.js"></script>
+  <script defer src="/frontend/daily-mail-review.js"></script>
+</head>
+<body>
+  <header class="topbar">
+    <div class="bar-content">
+      <a class="back" href="/frontend/index.html" aria-label="返回邮件">←</a>
+      <h1>每日审阅 · 质量评测工作台</h1>
+      <div class="toolbar">
+        <label>发送日期 <input id="date" type="date"></label>
+        <button id="refresh" type="button">刷新数据</button>
+        <button class="export" id="export" type="button" disabled>导出 Excel</button>
+      </div>
+    </div>
+  </header>
+  <main>
+    <section class="stats" id="stats" aria-label="审阅统计"></section>
+    <div class="filters">
+      <nav id="filters" aria-label="视图筛选"></nav>
+      <input id="customerSearch" type="search" aria-label="按客户邮箱或姓名筛选" placeholder="搜索客户邮箱或姓名">
+      <label>产品负责人 <select id="ownerFilter" aria-label="按产品负责人筛选" disabled><option value="">全部负责人</option></select></label>
+      <span id="progress"></span>
+    </div>
+    <p id="status" role="status"></p>
+    <div class="table-container" tabindex="0" role="region" aria-label="每日审阅数据">
+      <table>
+        <colgroup><col><col><col><col><col><col><col><col><col><col></colgroup>
+        <thead>
+          <tr id="headings"></tr>
+        </thead>
+        <tbody id="report"></tbody>
+      </table>
+    </div>
+  </main>
+</body>
+</html>
