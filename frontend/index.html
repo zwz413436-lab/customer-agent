@@ -1,0 +1,3116 @@
+<!DOCTYPE html>
+<html lang="zh-CN">
+<head>
+<meta charset="UTF-8">
+<meta name="viewport" content="width=device-width, initial-scale=1.0">
+<title>After Service - 售后邮件系统</title>
+<link rel="stylesheet" href="/frontend/tailwind.min.css">
+<script src="/frontend/xlsx.full.min.js"></script>
+<link rel="stylesheet" href="https://cdn.bootcdn.net/ajax/libs/font-awesome/4.7.0/css/font-awesome.min.css">
+<style>
+  body { font-family: -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; }
+  .scrollbar-thin::-webkit-scrollbar { width: 6px; }
+  .scrollbar-thin::-webkit-scrollbar-thumb { background: #cbd5e1; border-radius: 3px; }
+  .conv-item { transition: background 0.15s; overflow: hidden; }
+  .conv-item:hover { background: #f1f5f9; }
+  .conv-item.active { background: #eff6ff; border-left: 3px solid #3b82f6; }
+  .status-badge { font-size: 11px; padding: 2px 8px; border-radius: 10px; }
+  .badge-pending { background: #fef3c7; color: #92400e; }
+  .badge-replied { background: #d1fae5; color: #065f46; }
+  .badge-closed { background: #e2e8f0; color: #475569; }
+  .sse-indicator { width: 8px; height: 8px; border-radius: 50%; display: inline-block; }
+  .sse-connected { background: #22c55e; }
+  .sse-disconnected { background: #ef4444; }
+  .label-badge { font-size: 10px; padding: 1px 6px; border-radius: 10px; display: inline-block; margin: 1px 2px; cursor: default; }
+  .label-badge .fa-times { cursor: pointer; opacity: 0.6; margin-left: 3px; }
+  .label-badge .fa-times:hover { opacity: 1; }
+  .ctx-menu { position: fixed; background: white; border: 1px solid #e2e8f0; border-radius: 8px; box-shadow: 0 10px 25px rgba(0,0,0,0.15); z-index: 1000; min-width: 220px; padding: 8px 0; display: none; }
+  .ctx-menu input { border: 1px solid #e2e8f0; border-radius: 4px; padding: 4px 8px; font-size: 12px; width: calc(100% - 24px); margin: 4px 12px; outline: none; }
+  .ctx-menu input:focus { border-color: #3b82f6; }
+  .ctx-menu-item { padding: 6px 12px; font-size: 13px; cursor: pointer; display: flex; align-items: center; gap: 6px; }
+  .ctx-menu-item:hover { background: #f1f5f9; }
+  .customer-table { table-layout: fixed; width: auto; min-width: 100%; border-collapse: separate; border-spacing: 0; }
+  .customer-table th, .customer-table td { box-sizing: border-box; }
+  .customer-table thead th { position: sticky; top: 0; z-index: 20; background: #f9fafb; box-shadow: inset 0 -1px 0 #e5e7eb; }
+  .customer-table th { position: sticky; user-select: none; }
+  .customer-col-resizer { position: absolute; top: 0; right: -4px; width: 10px; height: 100%; cursor: col-resize; z-index: 25; border-right: 1px solid #e2e8f0; }
+  .customer-col-resizer:hover, .customer-col-resizer.active { border-right-color: #3b82f6; background: rgba(147,197,253,0.35); }
+  body.customer-col-resizing { cursor: col-resize; user-select: none; }
+  .customer-cell { overflow: hidden; text-overflow: ellipsis; white-space: nowrap; }
+  .customer-long-cell { cursor: pointer; }
+  .customer-long-cell:hover { background: #eff6ff; color: #1d4ed8; }
+  .customer-popover-backdrop { position: fixed; inset: 0; z-index: 80; background: rgba(15,23,42,0.25); display: flex; align-items: center; justify-content: center; padding: 24px; }
+  .customer-popover { max-width: 720px; width: min(720px, 100%); max-height: 70vh; overflow: hidden; background: white; border-radius: 12px; box-shadow: 0 20px 50px rgba(0,0,0,0.25); display: flex; flex-direction: column; }
+  .customer-popover-body { white-space: pre-wrap; word-break: break-word; overflow: auto; }
+</style>
+</head>
+<body class="h-screen flex flex-col bg-gray-100">
+
+<!-- 通知容器 -->
+<div class="notify-container fixed top-4 right-4 z-50 space-y-2" id="notifyContainer"></div>
+<!-- 右键菜单 -->
+<div class="ctx-menu" id="ctxMenu">
+  <div class="ctx-menu-item text-gray-500 text-xs" style="padding-bottom:4px;border-bottom:1px solid #f1f5f9;margin-bottom:4px;"><i class="fa fa-tags"></i> 标签</div>
+  <div id="ctxLabelList" style="max-height:200px;overflow-y:auto;"></div>
+  <div style="border-top:1px solid #f1f5f9;margin-top:4px;padding:6px 12px;display:flex;gap:4px;">
+    <input type="text" id="ctxLabelInput" placeholder="新建标签..." onkeydown="if(event.key==='Enter')createCtxLabel()" style="flex:1;border:1px solid #e2e8f0;border-radius:4px;padding:4px 8px;font-size:12px;outline:none;">
+    <button onclick="createCtxLabel()" style="background:#3b82f6;color:white;border:none;border-radius:4px;padding:2px 8px;font-size:12px;cursor:pointer;">+</button>
+  </div>
+  <div class="ctx-menu-item text-gray-500 text-xs" style="padding-bottom:4px;border-bottom:1px solid #f1f5f9;margin-bottom:4px;margin-top:8px;"><i class="fa fa-flag"></i> 状态</div>
+  <div id="ctxStatusList" style="padding:0 4px 4px;"></div>
+</div>
+
+<div class="flex flex-1 overflow-hidden">
+  <!-- ===== 侧边栏 ===== -->
+  <aside class="w-56 flex-shrink-0 bg-slate-900 text-slate-300 flex flex-col">
+    <div class="px-5 py-4 border-b border-slate-700 flex items-center gap-3">
+      <div class="w-8 h-8 rounded-lg bg-gradient-to-br from-blue-400 to-indigo-600 flex items-center justify-center">
+        <i class="fa fa-envelope text-white text-sm"></i>
+      </div>
+      <div>
+        <div class="text-sm font-bold tracking-wide text-white">After Service</div>
+        <div class="text-xs text-slate-400">售后邮件系统</div>
+      </div>
+    </div>
+
+    <nav class="flex-1 overflow-y-auto scrollbar-thin py-2">
+      <div class="px-3 py-1 text-xs text-slate-500 uppercase tracking-wider">邮箱</div>
+      <div id="mailboxNav">
+        <div class="px-3 py-2 text-sm text-slate-400">加载中...</div>
+      </div>
+      <div class="border-t border-slate-700 mt-2 pt-2">
+        
+          
+      </div>
+    </nav>
+
+    <div class="border-t border-slate-700 p-3 space-y-1">
+      <div class="flex items-center gap-2 px-2 py-1.5 rounded-lg text-xs text-slate-400">
+        <span class="sse-indicator sse-disconnected" id="sseDot"></span>
+        <span id="sseStatus">未连接</span>
+      </div>
+      <div class="flex items-center gap-2 px-2 py-1.5 text-xs text-slate-500">
+        最后同步: <span id="lastSync">--</span>
+      </div>
+      <button onclick="manualSync()" class="w-full text-left px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 rounded-lg transition">
+        <i class="fa fa-refresh mr-1.5"></i>手动同步
+      </button>
+      <button onclick="openSettings()" class="w-full text-left px-3 py-1.5 text-xs text-slate-300 hover:bg-slate-800 rounded-lg transition">
+        <i class="fa fa-cog mr-1.5"></i>设置
+      </button>
+    </div>
+  </aside>
+
+  <!-- ===== 主内容区 ===== -->
+  <div class="flex-1 flex flex-col overflow-hidden">
+    <!-- 顶栏 -->
+    <header class="bg-white border-b px-5 py-3 flex items-center justify-between shadow-sm">
+      <div id="headerReview">
+        <h1 class="text-lg font-bold text-gray-800">邮件审核</h1>
+        <p class="text-xs text-gray-400">管理客户邮件对话</p>
+      </div>
+      <div id="headerTemplates" style="display:none;">
+        <h1 class="text-lg font-bold text-gray-800">模板管理</h1>
+        <p class="text-xs text-gray-400">管理回复模板</p>
+      </div>
+      <div id="headerCustomers" style="display:none;">
+        <h1 class="text-lg font-bold text-gray-800">客户管理</h1>
+        <p class="text-xs text-gray-400">管理客户信息</p>
+      </div>
+      <div id="headerShopify" style="display:none;">
+        <h1 class="text-lg font-bold text-gray-800">Shopify留言</h1>
+        <p class="text-xs text-gray-400">管理Shopify客户留言</p>
+      </div>
+      <div class="flex items-center gap-3">
+        <div id="headerActionsReview" class="flex items-center gap-3">
+          <div class="relative">
+            <input type="text" id="globalSearch" placeholder="搜索客户 / 订单号 / 主题..."
+              class="w-64 pl-9 pr-3 py-1.5 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-200 focus:border-blue-400">
+            <i class="fa fa-search absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs"></i>
+          </div>
+          <div class="w-8 h-8 rounded-full bg-blue-100 flex items-center justify-center text-blue-600 text-sm font-bold">运</div>
+        </div>
+        <div id="headerActionsTemplates" class="flex items-center gap-3" style="display:none;">
+          <span class="text-sm text-gray-500">共 <b id="tplCount">0</b> 个模板</span>
+          <button onclick="openTemplateDialog()" class="px-4 py-2 bg-blue-600 text-white text-sm rounded-lg hover:bg-blue-700 transition">
+            <i class="fa fa-plus mr-1"></i>新增模板
+          </button>
+        </div>
+        <div id="headerActionsCustomers" class="flex items-center gap-3" style="display:none;">
+          <span class="text-sm text-gray-500">共 <b id="custCount">0</b> 位客户</span>
+          <div class="relative">
+            <input type="text" id="customerSearch" placeholder="搜索客户 / 邮箱 / 订单号..."
+              class="w-56 pl-8 pr-3 py-1.5 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-200 focus:border-blue-400">
+            <i class="fa fa-search absolute left-2.5 top-1/2 -translate-y-1/2 text-gray-400 text-xs"></i>
+          </div>
+        </div>
+        <div id="headerActionsShopify" class="flex items-center gap-3" style="display:none;">
+          <div class="relative">
+            <input type="text" id="shopifySearch" placeholder="搜索订单号 / 邮箱..."
+              class="w-64 pl-9 pr-3 py-1.5 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-blue-200 focus:border-blue-400">
+            <i class="fa fa-search absolute left-3 top-1/2 -translate-y-1/2 text-gray-400 text-xs"></i>
+          </div>
+        </div>
+      </div>
+    </header>
+
+    <!-- 内容 -->
+    <div id="page-review" class="page flex-1 flex overflow-hidden">
+      <!-- 对话列表 -->
+      <div class="w-[420px] flex-shrink-0 border-r bg-white flex flex-col overflow-hidden">
+        <div class="px-3 py-2 border-b flex items-center gap-1.5 flex-wrap">
+          <button onclick="setStatusFilter('all')" id="filterAll" class="px-2.5 py-1 text-xs rounded-full bg-blue-600 text-white font-medium">全部</button>
+          <button onclick="setStatusFilter('待回复')" id="filterPending" class="px-2.5 py-1 text-xs rounded-full bg-orange-100 text-orange-700 font-medium hover:bg-orange-200">待回复</button>
+          <button onclick="setStatusFilter('已回复')" id="filterReplied" class="px-2.5 py-1 text-xs rounded-full bg-green-100 text-green-700 font-medium hover:bg-green-200">已回复</button>
+          <button onclick="setStatusFilter('已关闭')" id="filterClosed" class="px-2.5 py-1 text-xs rounded-full bg-gray-100 text-gray-600 font-medium hover:bg-gray-200">已关闭</button>
+          <span class="text-gray-300 mx-0.5">|</span>
+          <button onclick="setSourceFilter('all')" id="sourceFilterAll" class="px-2.5 py-1 text-xs rounded-full bg-blue-600 text-white font-medium">全部渠道</button>
+          <button onclick="setSourceFilter('Shopify留言')" id="sourceFilterShopify" class="px-2.5 py-1 text-xs rounded-full bg-purple-100 text-purple-700 font-medium hover:bg-purple-200">Shopify</button>
+          <button onclick="setSourceFilter('阿里邮箱')" id="sourceFilterAliyun" class="px-2.5 py-1 text-xs rounded-full bg-blue-100 text-blue-700 font-medium hover:bg-blue-200">阿里邮箱</button>
+          <button onclick="setSourceFilter('腾讯邮箱')" id="sourceFilterTencent" class="px-2.5 py-1 text-xs rounded-full bg-teal-100 text-teal-700 font-medium hover:bg-teal-200">腾讯邮箱</button>
+          <button onclick="setSourceFilter('URTOM')" id="sourceFilterURTOM" class="px-2.5 py-1 text-xs rounded-full bg-pink-100 text-pink-700 font-medium hover:bg-pink-200">URTOM</button>
+          <select id="labelFilter" onchange="setLabelFilter(this.value)" class="px-2 py-1 text-xs border rounded-full focus:outline-none focus:ring-1 focus:ring-blue-200 bg-white text-gray-600">
+            <option value="all">全部标签 ▾</option>
+          </select>
+          <span class="ml-auto text-xs text-gray-400">共 <b id="countAll">0</b> 条</span>
+        </div>
+        <div id="batchBar" class="px-3 py-2 bg-blue-50 border-b border-blue-200 items-center gap-3 hidden" style="display:none;">
+          <span class="text-xs text-blue-700">已选 <b id="batchCount">0</b> 条</span>
+          <button onclick="batchChangeStatus('待回复')" class="text-xs px-2 py-1 rounded bg-amber-100 text-amber-700 hover:bg-amber-200">标记待回复</button>
+          <button onclick="batchChangeStatus('已回复')" class="text-xs px-2 py-1 rounded bg-green-100 text-green-700 hover:bg-green-200">标记已回复</button>
+          <button onclick="batchChangeStatus('已关闭')" class="text-xs px-2 py-1 rounded bg-gray-200 text-gray-600 hover:bg-gray-300">标记已关闭</button>
+          <button onclick="clearConvSelection()" class="text-xs px-2 py-1 rounded text-gray-400 hover:text-gray-600 ml-auto">取消选择</button>
+        </div>
+        <div id="convList" class="flex-1 overflow-y-auto scrollbar-thin">
+          <div class="text-center text-gray-400 text-sm py-12">加载中...</div>
+        </div>
+        <div id="convPagination" class="border-t px-3 py-2 flex items-center justify-between text-xs text-gray-500 hidden">
+          <span id="pageInfo"></span>
+          <div class="flex items-center gap-1">
+            <button onclick="goPage(1)" id="btnFirst" class="px-2 py-1 rounded hover:bg-gray-200 disabled:opacity-30">首页</button>
+            <button onclick="goPage(state.convPage - 1)" id="btnPrev" class="px-2 py-1 rounded hover:bg-gray-200 disabled:opacity-30">上一页</button>
+            <span id="pageNumbers" class="flex items-center gap-1"></span>
+            <button onclick="goPage(state.convPage + 1)" id="btnNext" class="px-2 py-1 rounded hover:bg-gray-200 disabled:opacity-30">下一页</button>
+            <button onclick="goPage(state.convTotalPages)" id="btnLast" class="px-2 py-1 rounded hover:bg-gray-200 disabled:opacity-30">末页</button>
+          </div>
+        </div>
+      </div>
+
+      <!-- 详情面板 -->
+      <div class="flex-1 flex flex-col bg-gray-50 overflow-hidden">
+        <div id="emptyState" class="flex-1 flex items-center justify-center">
+          <div class="text-center text-gray-400">
+            <i class="fa fa-inbox text-5xl mb-3"></i>
+            <p>选择一个对话查看详情</p>
+          </div>
+        </div>
+
+        <div id="detailContent" class="flex-1 flex-col hidden overflow-hidden">
+          <!-- 对话头 -->
+          <div class="bg-white border-b px-5 py-3">
+            <div class="flex gap-4">
+              <!-- 左侧：对话信息 -->
+              <div class="flex-1 min-w-0">
+                <div class="flex items-center justify-between mb-2">
+                  <div class="flex items-center gap-2">
+                    <span id="detailStatus" class="status-badge"></span>
+                    <span id="detailSource" class="text-xs text-gray-400"></span>
+                    <span id="detailLabels" class="flex flex-wrap gap-1"></span>
+                    <span id="detailCrossTags" class="flex flex-wrap gap-1"></span>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <select id="detailStatusSelect" onchange="changeStatus()" class="text-xs border rounded px-2 py-1 focus:outline-none">
+                      <option value="待回复">待回复</option>
+                      <option value="已回复">已回复</option>
+                      <option value="已关闭">已关闭</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <h2 id="detailCustomer" class="text-base font-bold text-gray-800 inline-flex items-center gap-1"></h2>
+                  <div class="text-xs text-gray-500 mt-0.5 space-x-4">
+                    <span id="detailEmail"></span>
+                    <span id="detailOrder" class="font-mono"></span>
+                    <span id="detailCounts" class="text-gray-400"></span>
+                  </div>
+                </div>
+                <!-- 备注 -->
+                <div class="mt-2">
+                  <textarea id="detailNotes" placeholder="内部备注..." rows="2"
+                    class="w-full text-xs border rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-blue-200 resize-none bg-yellow-50"></textarea>
+                </div>
+              </div>
+              <!-- 右侧：产品信息 -->
+              <div id="productInfo" class="flex-shrink-0 border border-gray-200 rounded-lg bg-gray-50 p-4" style="width: 460px;">
+                <div class="flex items-center justify-between mb-3">
+                  <h3 class="text-sm font-semibold text-gray-700"><i class="fa fa-cube mr-1 text-blue-500"></i>订单信息</h3>
+                  <button onclick="queryProductInfo()" id="btnQueryOrder" class="px-3 py-1 text-xs bg-blue-600 text-white rounded hover:bg-blue-700 transition disabled:opacity-50">
+                    <i class="fa fa-search mr-1"></i>查询订单
+                  </button>
+                </div>
+                <div class="space-y-2" id="orderList" style="max-height: 200px; overflow-y: auto;">
+                  <div class="text-xs text-gray-400 text-center py-3">暂无订单数据</div>
+                </div>
+                <div id="infoLoading" class="hidden text-center py-2 text-xs text-gray-400">
+                  <i class="fa fa-spinner fa-spin mr-1"></i>查询中...
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 邮件线程 + 回复区 -->
+          <div class="flex-1 flex overflow-hidden">
+            <div class="flex-1 flex flex-col overflow-hidden border-r">
+              <div class="px-4 py-2 bg-gray-100 text-xs text-gray-500 font-medium">邮件线程</div>
+              <div class="flex-1 overflow-y-auto scrollbar-thin px-4 py-3 space-y-3" id="historyThread"></div>
+            </div>
+            <!-- 回复区 -->
+            <div class="w-[460px] flex-shrink-0 flex flex-col">
+              <div class="px-4 py-2 bg-purple-50 text-xs text-purple-700 font-medium flex items-center justify-between">
+                <div class="flex gap-0">
+                  <button onclick="switchReplyTab('ai')" id="tabAI" class="reply-tab px-3 py-1 rounded-l text-xs bg-purple-600 text-white font-medium">AI 回复</button>
+                  <button onclick="switchReplyTab('template')" id="tabTemplate" class="reply-tab px-3 py-1 rounded-r text-xs bg-purple-200 text-purple-700 font-medium">模板回复</button>
+                </div>
+                <span id="replyMailbox" class="text-purple-500"></span>
+              </div>
+              <div class="flex-1 overflow-y-auto scrollbar-thin px-4 py-3 flex flex-col">
+                <!-- AI 模式 -->
+                <div id="aiMode" class="flex-1 flex flex-col">
+                  <input id="aiInstruction" class="w-full mb-2 px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-200" placeholder="补充要求（可选），如：语气更委婉、强调保修政策...">
+                  <div class="flex gap-2 mb-3">
+                    <button onclick="generateAI()" id="btnGenerate" class="flex-1 px-4 py-2 bg-purple-600 text-white text-sm rounded-lg hover:bg-purple-700 transition">
+                      <i class="fa fa-magic mr-1"></i>生成 AI 回复
+                    </button>
+                    <button onclick="toggleTranslateAI()" id="btnTranslateAI" class="px-4 py-2 bg-blue-100 text-blue-700 text-sm rounded-lg hover:bg-blue-200 transition">
+                      <i class="fa fa-language"></i> 翻译
+                    </button>
+                  </div>
+                  <input id="replySubject" class="w-full mb-3 px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-200" placeholder="邮件主题（可选）">
+                  <textarea id="replyText" class="flex-1 w-full border rounded-lg p-3 text-sm focus:outline-none focus:ring-2 focus:ring-purple-200 resize-none" placeholder="AI 回复内容将显示在这里..."></textarea>
+                </div>
+                <!-- 模板模式 -->
+                <div id="templateMode" class="flex-1 flex flex-col hidden">
+                  <div class="relative mb-3">
+                    <input id="templateSearch" autocomplete="off" oninput="filterTemplates()" onfocus="filterTemplates()" class="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-200" placeholder="搜索模板名称...">
+                    <input type="hidden" id="templateSelect" value="">
+                    <div id="templateDropdown" class="absolute left-0 right-0 top-full bg-white border rounded-lg shadow-lg z-10 hidden max-h-48 overflow-y-auto"></div>
+                  </div>
+                  <input id="templateSubject" class="w-full mb-2 px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-200" placeholder="主题">
+                  <textarea id="replyTextTemplate" class="flex-1 w-full border rounded-lg p-3 text-sm focus:outline-none focus:ring-2 focus:ring-purple-200 resize-none" placeholder="选择模板后内容显示在这里..."></textarea>
+                </div>
+                <!-- 附件 -->
+                <div class="mt-2">
+                  <label class="text-xs text-gray-500 cursor-pointer hover:text-blue-600 inline-flex items-center gap-1">
+                    <i class="fa fa-paperclip"></i>添加附件
+                    <input type="file" id="replyAttachments" multiple onchange="updateAttachmentList()" class="hidden">
+                  </label>
+                  <span id="attachmentList" class="text-xs text-gray-400 ml-2"></span>
+                  <span id="templateAttachmentHint" class="text-xs text-purple-500 ml-2 hidden"></span>
+                </div>
+                <button onclick="sendReply()" id="btnSendAI" class="w-full mt-3 px-4 py-2 bg-blue-600 text-white text-sm rounded-lg hover:bg-blue-700 transition">
+                  <i class="fa fa-paper-plane mr-1"></i>发送回复
+                </button>
+                <button onclick="sendReplyTemplate()" id="btnSendTemplate" class="w-full mt-3 px-4 py-2 bg-blue-600 text-white text-sm rounded-lg hover:bg-blue-700 transition hidden">
+                  <i class="fa fa-paper-plane mr-1"></i>发送回复
+                </button>
+                </div>
+              </div>
+            </div>
+          </div>
+        </div>
+
+
+        
+      </div>
+
+  
+    <!-- 模板页面 -->
+    <div id="page-templates" class="page flex-1 flex flex-col overflow-hidden hidden" style="display:none;">
+      <div class="flex-1 overflow-y-auto scrollbar-thin p-4 bg-gray-50">
+        <div id="tplCardGrid" class="grid grid-cols-2 gap-4">
+          <div class="text-center text-gray-400 text-sm py-12 col-span-2">加载中...</div>
+        </div>
+      </div>
+    </div>
+
+    <!-- 客户管理页面 -->
+    <div id="page-customers" class="page flex-1 flex flex-col overflow-hidden hidden" style="display:none;">
+      <div class="flex-1 overflow-y-auto scrollbar-thin p-4 bg-gray-50">
+        <div class="bg-white rounded-lg border shadow-sm overflow-x-auto">
+          <table id="customerTable" class="customer-table text-sm">
+            <colgroup id="customerColGroup">
+              <col data-customer-col="email">
+              <col data-customer-col="name">
+              <col data-customer-col="products">
+              <col data-customer-col="purchase">
+              <col data-customer-col="firstContact">
+              <col data-customer-col="lastContact">
+              <col data-customer-col="notes">
+            </colgroup>
+            <thead>
+              <tr class="bg-gray-50 border-b text-left text-xs text-gray-500 uppercase tracking-wider">
+                <th class="px-4 py-3" data-customer-col="email">邮箱<span class="customer-col-resizer" data-customer-col="email"></span></th>
+                <th class="px-4 py-3" data-customer-col="name">客户名称<span class="customer-col-resizer" data-customer-col="name"></span></th>
+                <th class="px-4 py-3" data-customer-col="products">购买的产品<span class="customer-col-resizer" data-customer-col="products"></span></th>
+                <th class="px-4 py-3" data-customer-col="purchase">购买时间<span class="customer-col-resizer" data-customer-col="purchase"></span></th>
+                <th class="px-4 py-3" data-customer-col="firstContact">首次联系<span class="customer-col-resizer" data-customer-col="firstContact"></span></th>
+                <th class="px-4 py-3" data-customer-col="lastContact">最后联系<span class="customer-col-resizer" data-customer-col="lastContact"></span></th>
+                <th class="px-4 py-3" data-customer-col="notes">备注<span class="customer-col-resizer" data-customer-col="notes"></span></th>
+              </tr>
+            </thead>
+            <tbody id="customerTableBody">
+              <tr><td colspan="7" class="text-center text-gray-400 py-12">加载中...</td></tr>
+            </tbody>
+          </table>
+        </div>
+        <div id="customerPagination" class="mt-3 flex items-center justify-between text-xs text-gray-500 hidden">
+          <span id="customerPageInfo"></span>
+          <div class="flex items-center gap-1">
+            <button onclick="goCustomerPage(1)" id="btnCustFirst" class="px-2 py-1 rounded hover:bg-gray-200 disabled:opacity-30">首页</button>
+            <button onclick="goCustomerPage(state.custPage - 1)" id="btnCustPrev" class="px-2 py-1 rounded hover:bg-gray-200 disabled:opacity-30">上一页</button>
+            <span id="customerPageNumbers" class="flex items-center gap-1"></span>
+            <button onclick="goCustomerPage(state.custPage + 1)" id="btnCustNext" class="px-2 py-1 rounded hover:bg-gray-200 disabled:opacity-30">下一页</button>
+            <button onclick="goCustomerPage(state.custTotalPages)" id="btnCustLast" class="px-2 py-1 rounded hover:bg-gray-200 disabled:opacity-30">末页</button>
+          </div>
+        </div>
+      </div>
+    </div>
+
+
+    <!-- Shopify留言页面 -->
+    <div id="page-shopify" class="page flex-1 flex overflow-hidden hidden">
+      <div class="w-[420px] flex-shrink-0 border-r bg-white flex flex-col overflow-hidden">
+        <div class="px-3 py-2 border-b flex items-center gap-1.5 flex-wrap">
+          <button onclick="setShopifyStatusFilter('all')" id="smFilterAll" class="px-2.5 py-1 text-xs rounded-full bg-blue-600 text-white font-medium">全部</button>
+          <button onclick="setShopifyStatusFilter('未处理')" id="smFilterPending" class="px-2.5 py-1 text-xs rounded-full bg-orange-100 text-orange-700 font-medium hover:bg-orange-200">未处理</button>
+          <button onclick="setShopifyStatusFilter('已处理')" id="smFilterDone" class="px-2.5 py-1 text-xs rounded-full bg-green-100 text-green-700 font-medium hover:bg-green-200">已处理</button>
+          <span class="ml-auto text-xs text-gray-400">共 <b id="smCountAll">0</b> 条</span>
+        </div>
+        <div class="px-3 py-2 border-b flex items-center gap-2">
+          <input type="date" id="smDateFrom" onchange="loadShopifyMessages()" class="text-xs border rounded px-2 py-1 w-28 focus:outline-none focus:ring-1 focus:ring-blue-200">
+          <span class="text-xs text-gray-400">至</span>
+          <input type="date" id="smDateTo" onchange="loadShopifyMessages()" class="text-xs border rounded px-2 py-1 w-28 focus:outline-none focus:ring-1 focus:ring-blue-200">
+          <button onclick="clearShopifyDateFilter()" class="text-xs text-blue-500 hover:text-blue-700">清除</button>
+        </div>
+        <div id="shopifyBatchBar" class="px-3 py-2 bg-blue-50 border-b border-blue-200 items-center gap-3" style="display:none;">
+          <span class="text-xs text-blue-700">已选 <b id="smBatchCount">0</b> 条</span>
+          <button onclick="shopifyBatchChangeStatus('未处理')" class="text-xs px-2 py-1 rounded bg-amber-100 text-amber-700 hover:bg-amber-200">标记未处理</button>
+          <button onclick="shopifyBatchChangeStatus('已处理')" class="text-xs px-2 py-1 rounded bg-green-100 text-green-700 hover:bg-green-200">标记已处理</button>
+          <button onclick="clearShopifySelection()" class="text-xs px-2 py-1 rounded text-gray-400 hover:text-gray-600 ml-auto">取消选择</button>
+        </div>
+        <div id="shopifyList" class="flex-1 overflow-y-auto scrollbar-thin">
+          <div class="text-center text-gray-400 text-sm py-12">加载中...</div>
+        </div>
+        <div id="shopifyPagination" class="border-t px-3 py-2 flex items-center justify-between text-xs text-gray-500 hidden">
+          <span id="smPageInfo"></span>
+          <div class="flex items-center gap-1">
+            <button onclick="goShopifyPage(1)" id="smBtnFirst" class="px-2 py-1 rounded hover:bg-gray-200 disabled:opacity-30">首页</button>
+            <button onclick="goShopifyPage(state.smPage - 1)" id="smBtnPrev" class="px-2 py-1 rounded hover:bg-gray-200 disabled:opacity-30">上一页</button>
+            <span id="smPageNumbers" class="flex items-center gap-1"></span>
+            <button onclick="goShopifyPage(state.smPage + 1)" id="smBtnNext" class="px-2 py-1 rounded hover:bg-gray-200 disabled:opacity-30">下一页</button>
+            <button onclick="goShopifyPage(state.smTotalPages)" id="smBtnLast" class="px-2 py-1 rounded hover:bg-gray-200 disabled:opacity-30">末页</button>
+          </div>
+        </div>
+      </div>
+      <div class="flex-1 flex flex-col bg-gray-50 overflow-hidden">
+        <div id="shopifyEmptyState" class="flex-1 flex items-center justify-center">
+          <div class="text-center text-gray-400">
+            <i class="fa fa-commenting-o text-5xl mb-3"></i>
+            <p>选择一条留言查看详情</p>
+          </div>
+        </div>
+        <div id="shopifyDetailContent" class="flex-1 flex-col hidden overflow-hidden">
+          <!-- 留言详情头 -->
+          <div class="bg-white border-b px-5 py-3">
+            <div class="flex gap-4">
+              <!-- 左侧：留言信息 -->
+              <div class="flex-1 min-w-0">
+                <div class="flex items-center justify-between mb-2">
+                  <div class="flex items-center gap-2">
+                    <span id="smDetailStatus" class="status-badge"></span>
+                    <span class="text-xs text-gray-400">Shopify留言</span>
+                  </div>
+                  <div class="flex items-center gap-2">
+                    <select id="smDetailStatusSelect" onchange="changeShopifyStatus()" class="text-xs border rounded px-2 py-1 focus:outline-none">
+                      <option value="未处理">未处理</option>
+                      <option value="已处理">已处理</option>
+                    </select>
+                  </div>
+                </div>
+                <div>
+                  <h2 id="smDetailName" class="text-base font-bold text-gray-800 inline-flex items-center gap-1"></h2>
+                  <div class="text-xs text-gray-500 mt-0.5 space-x-4">
+                    <span id="smDetailEmail"></span>
+                    <span id="smDetailOrder" class="font-mono"></span>
+                    <span id="smDetailTime" class="text-gray-400"></span>
+                  </div>
+                </div>
+                <!-- 备注 -->
+                <div class="mt-2">
+                  <textarea id="smDetailNotes" placeholder="内部备注..." rows="2"
+                    class="w-full text-xs border rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-blue-200 resize-none bg-yellow-50"
+                    onchange="saveShopifyNotes()"></textarea>
+                </div>
+              </div>
+              <!-- 右侧：订单产品信息 -->
+              <div class="flex-shrink-0 border border-gray-200 rounded-lg bg-gray-50 p-4" style="width: 460px;">
+                <div class="flex items-center justify-between mb-3">
+                  <h3 class="text-sm font-semibold text-gray-700"><i class="fa fa-cube mr-1 text-blue-500"></i>订单信息</h3>
+                  <button onclick="queryShopifyOrder()" id="smBtnQueryOrder" class="px-3 py-1 text-xs bg-blue-600 text-white rounded hover:bg-blue-700 transition disabled:opacity-50">
+                    <i class="fa fa-search mr-1"></i>查询订单
+                  </button>
+                </div>
+                <div class="space-y-2" id="smOrderList" style="max-height: 200px; overflow-y: auto;">
+                  <div class="text-xs text-gray-400 text-center py-3">暂无订单数据</div>
+                </div>
+                <div id="smInfoLoading" class="hidden text-center py-2 text-xs text-gray-400">
+                  <i class="fa fa-spinner fa-spin mr-1"></i>查询中...
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 留言内容 + 回复区 -->
+          <div class="flex-1 flex overflow-hidden">
+            <div class="flex-1 flex flex-col overflow-hidden border-r">
+              <div class="px-4 py-2 bg-gray-100 text-xs text-gray-500 font-medium">留言内容</div>
+              <div class="flex-1 overflow-y-auto scrollbar-thin px-4 py-3">
+                <div id="smDetailMessage" class="text-sm text-gray-700 whitespace-pre-wrap"></div>
+                <div id="smDetailFile" class="mt-3 hidden">
+                  <a id="smDetailFileLink" href="#" target="_blank" class="text-xs text-blue-500 hover:text-blue-700">
+                    <i class="fa fa-paperclip mr-1"></i>查看附件
+                  </a>
+                </div>
+              </div>
+            </div>
+            <!-- 回复区 -->
+            <div class="w-[460px] flex-shrink-0 flex flex-col">
+              <div class="px-4 py-2 bg-purple-50 text-xs text-purple-700 font-medium flex items-center justify-between">
+                <div class="flex gap-0">
+                  <button onclick="switchShopifyReplyTab('ai')" id="smTabAI" class="reply-tab px-3 py-1 rounded-l text-xs bg-purple-600 text-white font-medium">AI 回复</button>
+                  <button onclick="switchShopifyReplyTab('template')" id="smTabTemplate" class="reply-tab px-3 py-1 rounded-r text-xs bg-purple-200 text-purple-700 font-medium">模板回复</button>
+                </div>
+                <span id="smReplyMailbox" class="text-purple-500"></span>
+              </div>
+              <div class="flex-1 overflow-y-auto scrollbar-thin px-4 py-3 flex flex-col">
+                <!-- AI 模式 -->
+                <div id="smAiMode" class="flex-1 flex flex-col">
+                  <input id="smAiInstruction" class="w-full mb-2 px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-200" placeholder="补充要求（可选）">
+                  <div class="flex gap-2 mb-3">
+                    <button onclick="generateShopifyAI()" id="smBtnGenerate" class="flex-1 px-4 py-2 bg-purple-600 text-white text-sm rounded-lg hover:bg-purple-700 transition">
+                      <i class="fa fa-magic mr-1"></i>生成 AI 回复
+                    </button>
+                  </div>
+                  <input id="smReplySubject" class="w-full mb-3 px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-200" placeholder="邮件主题">
+                  <textarea id="smReplyText" class="flex-1 w-full border rounded-lg p-3 text-sm focus:outline-none focus:ring-2 focus:ring-purple-200 resize-none" placeholder="AI 回复内容将显示在这里..."></textarea>
+                </div>
+                <!-- 模板模式 -->
+                <div id="smTemplateMode" class="flex-1 flex flex-col hidden">
+                  <div class="relative mb-3">
+                    <input id="smTemplateSearch" autocomplete="off" oninput="filterShopifyTemplates()" onfocus="filterShopifyTemplates()" class="w-full px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-200" placeholder="搜索模板名称...">
+                    <input type="hidden" id="smTemplateSelect" value="">
+                    <div id="smTemplateDropdown" class="absolute left-0 right-0 top-full bg-white border rounded-lg shadow-lg z-10 hidden max-h-48 overflow-y-auto"></div>
+                  </div>
+                  <input id="smTemplateSubject" class="w-full mb-2 px-3 py-2 text-sm border rounded-lg focus:outline-none focus:ring-2 focus:ring-purple-200" placeholder="主题">
+                  <textarea id="smReplyTextTemplate" class="flex-1 w-full border rounded-lg p-3 text-sm focus:outline-none focus:ring-2 focus:ring-purple-200 resize-none" placeholder="选择模板后内容显示在这里..."></textarea>
+                </div>
+                <!-- 附件 -->
+                <div class="mt-2">
+                  <label class="text-xs text-gray-500 cursor-pointer hover:text-blue-600 inline-flex items-center gap-1">
+                    <i class="fa fa-paperclip"></i>添加附件
+                    <input type="file" id="smReplyAttachments" multiple onchange="updateSmAttachmentList()" class="hidden">
+                  </label>
+                  <span id="smAttachmentList" class="text-xs text-gray-400 ml-2"></span>
+                  <span id="smTemplateAttachmentHint" class="text-xs text-purple-500 ml-2 hidden"></span>
+                </div>
+                <button onclick="sendShopifyReply()" id="smBtnSendAI" class="w-full mt-3 px-4 py-2 bg-blue-600 text-white text-sm rounded-lg hover:bg-blue-700 transition">
+                  <i class="fa fa-paper-plane mr-1"></i>发送回复
+                </button>
+                <button onclick="sendShopifyReplyTemplate()" id="smBtnSendTemplate" class="w-full mt-3 px-4 py-2 bg-blue-600 text-white text-sm rounded-lg hover:bg-blue-700 transition hidden">
+                  <i class="fa fa-paper-plane mr-1"></i>发送回复
+                </button>
+              </div>
+            </div>
+          </div>
+        </div>      </div>
+    </div>
+
+
+  </div>
+</div>
+
+    <!-- ===== 设置模态框 ===== -->
+<div id="settingsModal" class="hidden fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center">
+  <div class="bg-white rounded-xl shadow-2xl w-[800px] max-h-[80vh] flex flex-col">
+    <div class="px-5 py-4 border-b flex items-center justify-between">
+      <h3 class="text-lg font-bold">设置</h3>
+      <button onclick="closeSettings()" class="text-gray-400 hover:text-gray-600 text-xl">&times;</button>
+    </div>
+    <div class="flex border-b">
+      <button onclick="switchSettingsTab('mailboxes')" id="setTabMailboxes" class="px-4 py-2 text-sm font-medium text-blue-600 border-b-2 border-blue-600">邮箱管理</button>
+      <button onclick="switchSettingsTab('ai')" id="setTabAi" class="px-4 py-2 text-sm font-medium text-gray-500">AI 配置</button>
+    </div>
+    <div class="flex-1 overflow-y-auto p-5">
+      <!-- 邮箱管理 -->
+      <div id="settingsMailboxes">
+        <div class="mb-3 flex justify-between">
+          <h4 class="text-sm font-bold text-gray-700">邮箱列表</h4>
+          <button onclick="showMailboxForm()" class="text-xs px-3 py-1 bg-blue-600 text-white rounded hover:bg-blue-700">添加邮箱</button>
+        </div>
+        <div id="mailboxList" class="space-y-2"></div>
+        <div id="mailboxForm" class="hidden mt-4 border rounded-lg p-4 bg-gray-50">
+          <!-- 动态填充表单 -->
+        </div>
+      </div>
+      <!-- AI 配置 -->
+      <div id="settingsAi" class="hidden">
+        <h4 class="text-sm font-bold text-gray-700 mb-3">AI 配置</h4>
+        <div id="aiConfigForm" class="space-y-3"></div>
+      </div>
+    </div>
+  </div>
+</div>
+
+<script>
+// ==================== 状态 ====================
+const state = {
+  conversations: [],
+  queryingProduct: false,
+  mailboxes: [],
+  templates: [],
+  currentFilter: 'all',
+  currentLabel: 'all',
+  currentSource: 'all',
+  currentConvId: null,
+  currentConversation: null,
+  replyTab: 'ai',
+  sseConn: null,
+  mailboxTestPassed: false,
+  currentPage: 'review',
+  convPage: 1,
+  convPageSize: 100,
+  custPage: 1,
+  smPage: 1, smPageSize: 100, smTotalPages: 1, smStatus: 'all', smSelectedId: null, smSelectedIds: [], smReplyTab: 'ai', smReplyMailbox: 'contact-01@example.invalid',
+  custPageSize: 100,
+  custTotalPages: 1,
+  ctxConvId: null,
+  ctxLabelIds: [],
+  allLabels: [],
+  selectedConvIds: {},
+  aiTranslated: false,
+  aiOriginalSubject: '',
+  aiOriginalBody: '',
+  customerResizeInitialized: false
+};
+
+// ==================== API ====================
+const API = {
+  async get(url) { const r = await fetch(url); if (!r.ok) { const t = await r.text(); try { const j = JSON.parse(t); throw new Error(j.error || t); } catch(e) { if (e.message !== t) throw e; throw new Error(t); } } return r.json(); },
+  async post(url, data) {
+    const r = await fetch(url, { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+    if (!r.ok) { const t = await r.text(); try { const j = JSON.parse(t); throw new Error(j.error || t); } catch(e) { if (e.message !== t) throw e; throw new Error(t); } }
+    return r.json();
+  },
+  async put(url, data) {
+    const r = await fetch(url, { method: 'PUT', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+    if (!r.ok) { const t = await r.text(); try { const j = JSON.parse(t); throw new Error(j.error || t); } catch(e) { if (e.message !== t) throw e; throw new Error(t); } }
+    return r.json();
+  },
+  async patch(url, data) {
+    const r = await fetch(url, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify(data) });
+    if (!r.ok) { const t = await r.text(); try { const j = JSON.parse(t); throw new Error(j.error || t); } catch(e) { if (e.message !== t) throw e; throw new Error(t); } }
+    return r.json();
+  },
+  async del(url) { const r = await fetch(url, { method: 'DELETE' }); if (!r.ok) { const t = await r.text(); try { const j = JSON.parse(t); throw new Error(j.error || t); } catch(e) { if (e.message !== t) throw e; throw new Error(t); } } return r.json(); }
+};
+
+// ==================== SSE ====================
+function connectSSE() {
+  if (state.sseConn) state.sseConn.close();
+  const es = new EventSource('/api/sse');
+  state.sseConn = es;
+
+  es.addEventListener('connected', () => {
+    document.getElementById('sseDot').className = 'sse-indicator sse-connected';
+    document.getElementById('sseStatus').textContent = '已连接';
+  });
+
+  es.addEventListener('new_email', (e) => {
+    const d = JSON.parse(e.data);
+    notify(`新邮件: ${d.customer_name || d.subject || '无主题'}`);
+    loadConversations();
+    loadMailboxes();
+  });
+
+  es.addEventListener('email_sent', (e) => {
+    const d = JSON.parse(e.data);
+    notify('邮件已发送');
+    loadConversations();
+    if (state.currentConvId) openConversation(state.currentConvId);
+  });
+
+  es.addEventListener('email_send_failed', (e) => {
+    const d = JSON.parse(e.data);
+    notify(`发送失败: ${d.error}`, 'error');
+    loadConversations();
+    if (state.currentConvId) openConversation(state.currentConvId);
+  });
+
+  es.addEventListener('conversation_updated', (e) => {
+    loadConversations();
+    if (state.currentConvId) openConversation(state.currentConvId);
+  });
+
+  es.addEventListener('conversation_deleted', () => {
+    loadConversations();
+    closeDetail();
+  });
+
+  es.addEventListener('sync_started', (e) => {
+    const d = JSON.parse(e.data);
+    notify(`同步中: ${d.source} / ${d.folder}`);
+  });
+
+  es.addEventListener('sync_complete', (e) => {
+    const d = JSON.parse(e.data);
+    notify(`同步完成: ${d.source} (新增 ${d.new_emails} 封)`);
+    document.getElementById('lastSync').textContent = new Date().toLocaleTimeString('zh-CN');
+    loadConversations();
+    loadMailboxes();
+  });
+
+  es.addEventListener('ai_draft_created', (e) => {
+    const d = JSON.parse(e.data);
+    document.getElementById('replyText').value = d.draft.draft_text || '';
+    document.getElementById('btnGenerate').disabled = false;
+    document.getElementById('btnGenerate').innerHTML = '<i class="fa fa-magic mr-1"></i>生成 AI 回复';
+    notify('AI 回复已生成');
+  });
+
+  es.addEventListener('labels_updated', () => {
+    loadLabels();
+    if (state.currentConvId) openConversation(state.currentConvId);
+    else loadConversations();
+  });
+
+
+  es.addEventListener('shopify_synced', (e) => {
+    var d = JSON.parse(e.data);
+    notify('Shopify留言同步: 新增 ' + d.newCount + ' 条');
+    loadShopifyMessages();
+  });
+  es.addEventListener('shopify_message_updated', () => { loadShopifyMessages(); });
+  es.addEventListener('shopify_message_sent', () => {
+    notify('邮件已发送，留言已标记为已处理');
+    loadShopifyMessages();
+  });
+  es.addEventListener('shopify_messages_batch_updated', () => { loadShopifyMessages(); });
+  es.addEventListener('shopify_message_send_failed', (e) => {
+    var d = JSON.parse(e.data);
+    notify('发送失败: ' + (d.error || '未知错误'), 'error');
+  });
+
+  // 点击外部关闭 Shopify 模板下拉
+  document.addEventListener('click', function(e) {
+    var dd = document.getElementById('smTemplateDropdown');
+    var si = document.getElementById('smTemplateSearch');
+    if (dd && si && e.target !== si && !dd.contains(e.target)) { dd.classList.add('hidden'); }
+  });
+
+  es.onerror = () => {
+    document.getElementById('sseDot').className = 'sse-indicator sse-disconnected';
+    document.getElementById('sseStatus').textContent = '重连中...';
+  };
+
+  es.onopen = () => {
+    document.getElementById('sseDot').className = 'sse-indicator sse-connected';
+    document.getElementById('sseStatus').textContent = '已连接';
+  };
+}
+
+// ==================== 通知 ====================
+function notify(msg, type = 'info') {
+  const c = document.getElementById('notifyContainer');
+  const bg = type === 'error' ? 'bg-red-500' : 'bg-green-600';
+  const el = document.createElement('div');
+  el.className = `${bg} text-white text-sm px-4 py-2 rounded-lg shadow-lg transition-opacity duration-300`;
+  el.textContent = msg;
+  c.appendChild(el);
+  setTimeout(() => { el.style.opacity = '0'; setTimeout(() => el.remove(), 300); }, 3000);
+}
+
+// ==================== 数据加载 ====================
+async function loadConversations() {
+  const params = new URLSearchParams();
+  if (state.currentFilter !== 'all') params.set('status', state.currentFilter);
+  if (state.currentLabel !== 'all') params.set('label', state.currentLabel);
+  if (state.currentSource !== 'all') params.set('source', state.currentSource);
+  const search = document.getElementById('globalSearch').value.trim();
+  if (search) params.set('search', search);
+  params.set('page', state.convPage);
+  params.set('pageSize', state.convPageSize);
+
+  try {
+    const res = await API.get('/api/conversations?' + params.toString());
+    state.conversations = res.data || [];
+    document.getElementById('countAll').textContent = res.total || 0;
+    document.getElementById('filterPending').textContent = `待回复 ${res.pending_count || 0}`;
+    renderConvList();
+    renderPagination(res.total || 0);
+  } catch (err) {
+    console.error('加载对话列表失败:', err);
+  }
+}
+
+function renderPagination(total) {
+  var totalPages = Math.ceil(total / state.convPageSize) || 1;
+  state.convTotalPages = totalPages;
+  var el = document.getElementById('convPagination');
+  if (totalPages <= 1) { el.classList.add('hidden'); return; }
+  el.classList.remove('hidden');
+  document.getElementById('pageInfo').textContent = '共 ' + total + ' 条 / ' + totalPages + ' 页';
+  var cp = state.convPage;
+  document.getElementById('btnFirst').disabled = cp <= 1;
+  document.getElementById('btnPrev').disabled = cp <= 1;
+  document.getElementById('btnNext').disabled = cp >= totalPages;
+  document.getElementById('btnLast').disabled = cp >= totalPages;
+
+  var nums = document.getElementById('pageNumbers');
+  var html = '';
+  var start = Math.max(1, cp - 2);
+  var end = Math.min(totalPages, cp + 2);
+  if (start > 1) html += '<span class=\"px-1\">...</span>';
+  for (var i = start; i <= end; i++) {
+    html += '<button onclick=\"goPage(' + i + ')\" class=\"w-7 h-7 rounded ' + (i === cp ? 'bg-blue-600 text-white' : 'hover:bg-gray-200') + '\">' + i + '</button>';
+  }
+  if (end < totalPages) html += '<span class=\"px-1\">...</span>';
+  nums.innerHTML = html;
+}
+
+function goPage(p) {
+  if (p < 1 || p > state.convTotalPages) return;
+  state.convPage = p;
+  loadConversations();
+}
+
+async function loadMailboxes() {
+  try {
+    state.mailboxes = await API.get('/api/mailboxes');
+    renderMailboxNav();
+  } catch (err) {
+    console.error('加载邮箱失败:', err);
+  }
+}
+
+async function loadTemplates() {
+  try {
+    state.templates = await API.get('/api/templates');
+    renderTemplateSelect();
+  } catch (err) {
+    console.error('加载模板失败:', err);
+  }
+}
+
+// ==================== 渲染 ====================
+function renderMailboxNav() {
+  const nav = document.getElementById('mailboxNav');
+  let html = '';
+  // 邮件审核导航
+  html += '<div class="px-3 py-2 text-sm cursor-pointer hover:bg-slate-800 rounded mx-2 ' + (state.currentPage === 'review' ? 'bg-slate-800 text-white' : 'text-slate-300') + '" onclick="switchPage(\'review\');setStatusFilter(\'all\')">' +
+    '<i class="fa fa-inbox mr-2"></i>邮件审核</div>';
+  // 模板导航
+  html += '<div class="px-3 py-2 text-sm cursor-pointer hover:bg-slate-800 rounded mx-2 ' + (state.currentPage === 'templates' ? 'bg-slate-800 text-white' : 'text-slate-300') + '" onclick="switchPage(\'templates\')">' +
+    '<i class="fa fa-file-text mr-2"></i>模板</div>';
+  html += '<div class="px-3 py-2 text-sm cursor-pointer hover:bg-slate-800 rounded mx-2 ' + (state.currentPage === 'customers' ? 'bg-slate-800 text-white' : 'text-slate-300') + '" onclick="switchPage(\'customers\')">' +
+    '<i class="fa fa-users mr-2"></i>客户管理</div>';
+  html += '<div class="px-3 py-2 text-sm cursor-pointer hover:bg-slate-800 rounded mx-2 ' + (state.currentPage === 'shopify' ? 'bg-slate-800 text-white' : 'text-slate-300') + '" onclick="switchPage(\'shopify\')">' +
+    '<i class="fa fa-commenting mr-2"></i>Shopify留言</div>';
+  nav.innerHTML = html;
+  }
+
+function renderConvList() {
+  const list = document.getElementById('convList');
+  if (state.conversations.length === 0) {
+    list.innerHTML = '<div class="text-center text-gray-400 text-sm py-12">暂无数据</div>';
+    return;
+  }
+
+  var html = '';
+  for (var ci = 0; ci < state.conversations.length; ci++) {
+    var conv = state.conversations[ci];
+    var active = state.currentConvId === conv.conversation_id ? ' active' : '';
+    var statusClass = conv.status === '待回复' ? 'badge-pending' : conv.status === '已回复' ? 'badge-replied' : 'badge-closed';
+    var time = (conv.last_update_time || '').replace('T', ' ').substring(0, 16);
+    var checked = state.selectedConvIds[conv.conversation_id] ? ' checked' : '';
+
+    // 标签徽章
+    var labelsHtml = '';
+    if (conv.label_names) {
+      var lbls = conv.label_names.split(',').filter(Boolean);
+      if (lbls.length > 0) {
+        labelsHtml = '<div class="flex flex-wrap gap-1 mt-1">';
+        for (var li = 0; li < lbls.length; li++) {
+          labelsHtml += '<span class="label-badge" style="background:#eff6ff;color:#1d4ed8;">' + escapeHtml(lbls[li].trim()) + '</span>';
+        }
+        labelsHtml += '</div>';
+      }
+    }
+
+    // 跨渠道标签
+    var crossTagsHtml = '';
+    if (conv.cross_channel_tags) {
+      var tags = conv.cross_channel_tags.split(',').filter(Boolean);
+      if (tags.length > 0) {
+        crossTagsHtml = '<div class="flex flex-wrap gap-1 mt-1">';
+        for (var ti = 0; ti < tags.length; ti++) {
+          crossTagsHtml += '<span class="text-xs px-1.5 py-0.5 rounded" style="background:#fef3c7;color:#b45309;font-size:11px;" title="该客户也通过此渠道联系过">' + escapeHtml(tags[ti].trim()) + '</span>';
+        }
+        crossTagsHtml += '</div>';
+      }
+    }
+
+    html += '<div class="conv-item px-4 py-3 border-b cursor-pointer' + active + '" onclick="openConversation(\x27' + escapeHtml(conv.conversation_id) + '\x27)" oncontextmenu="showCtxMenu(event,\x27' + escapeHtml(conv.conversation_id) + '\x27)">' +
+      '<div class="flex items-start gap-2">' +
+        '<input type="checkbox"' + checked + ' onclick="event.stopPropagation();toggleConvSelect(\x27' + escapeHtml(conv.conversation_id) + '\x27,this.checked)" class="mt-0.5 flex-shrink-0" style="width:14px;height:14px;accent-color:#3b82f6;">' +
+        '<div class="flex-1 min-w-0">' +
+          '<div class="text-sm font-medium text-gray-800 truncate mb-1" style="max-width:250px;">' + escapeHtml(conv.customer_name || conv.email) + '</div>' +
+          '<div class="text-xs text-gray-500 truncate mb-1" style="max-width:250px;">' + escapeHtml(conv.last_subject || '无主题') + '</div>' +
+          '<div class="text-xs text-gray-400">' +
+            '<span style="overflow:hidden;text-overflow:ellipsis;white-space:nowrap;max-width:250px;display:inline-block;vertical-align:middle;">' + escapeHtml(conv.source || '') + (conv.has_attachments ? ' <i class="fa fa-paperclip text-gray-400" title="有附件"></i>' : '') + '</span>' +
+          '</div>' +
+          labelsHtml +
+          crossTagsHtml +
+          (conv.order_ids ? '<div class="mt-1 text-xs font-mono text-blue-600 truncate" style="max-width:250px;">' + escapeHtml(conv.order_ids) + '</div>' : '') +
+        '</div>' +
+        '<div class="flex-shrink-0 text-right ml-1" style="min-width:52px;">' +
+          '<div class="mb-1"><span class="status-badge ' + statusClass + '">' + conv.status + '</span></div>' +
+          '<div class="text-xs text-gray-400">' + time + '</div>' +
+        '</div>' +
+      '</div>' +
+    '</div>';
+  }
+  list.innerHTML = html;
+}
+
+function toggleConvSelect(convId, selected) {
+  if (selected) { state.selectedConvIds[convId] = true; }
+  else { delete state.selectedConvIds[convId]; }
+  updateBatchBar();
+}
+
+function clearConvSelection() {
+  state.selectedConvIds = {};
+  renderConvList();
+  updateBatchBar();
+}
+
+function updateBatchBar() {
+  var count = Object.keys(state.selectedConvIds).length;
+  var bar = document.getElementById('batchBar');
+  document.getElementById('batchCount').textContent = count;
+  bar.style.display = count > 0 ? 'flex' : 'none';
+}
+
+async function batchChangeStatus(newStatus) {
+  var ids = Object.keys(state.selectedConvIds);
+  if (ids.length === 0) return;
+  if (!confirm('确定将 ' + ids.length + ' 个对话标记为“' + newStatus + '”吗？')) return;
+  try {
+    var resp = await API.patch('/api/conversations/batch/status', { conversation_ids: ids, status: newStatus });
+    notify('已更新 ' + resp.count + ' 个对话状态');
+    clearConvSelection();
+    loadConversations();
+  } catch (err) {
+    notify('批量修改失败: ' + err.message, 'error');
+  }
+}
+
+function renderTemplateSelect() {
+  window._tplList = state.templates || [];
+}
+
+function filterTemplates() {
+  var input = document.getElementById('templateSearch');
+  var dropdown = document.getElementById('templateDropdown');
+  var keyword = (input.value || '').toLowerCase();
+  var list = window._tplList || [];
+  var filtered = list.filter(function(t) {
+    return !keyword || (t.title || '').toLowerCase().indexOf(keyword) >= 0;
+  });
+  var html = '';
+  if (filtered.length === 0) {
+    html = '<div class="px-3 py-2 text-xs text-gray-400">无匹配模板</div>';
+  } else {
+    for (var i = 0; i < filtered.length; i++) {
+      var title = escapeHtml(filtered[i].title);
+      html += '<div class="px-3 py-2 text-sm cursor-pointer hover:bg-purple-50 border-b border-gray-50" data-tpl-id="' + filtered[i].id + '" data-tpl-title="' + title + '" onclick="selectTemplateFromDropdown(this)">' + title + '</div>';
+    }
+  }
+  dropdown.innerHTML = html;
+  dropdown.classList.remove('hidden');
+}
+
+function selectTemplateFromDropdown(el) {
+  document.getElementById('templateSelect').value = el.getAttribute('data-tpl-id');
+  document.getElementById('templateSearch').value = el.getAttribute('data-tpl-title') || '';
+  document.getElementById('templateDropdown').classList.add('hidden');
+  loadTemplate();
+}
+
+document.addEventListener('click', function(e) {
+  var dropdown = document.getElementById('templateDropdown');
+  var search = document.getElementById('templateSearch');
+  if (dropdown && search && e.target !== search && !dropdown.contains(e.target)) {
+    dropdown.classList.add('hidden');
+  }
+});
+
+// ==================== 产品信息 ====================
+function updateProductInfoDisplay(conv) {
+  conv = conv || state.currentConversation;
+  if (!conv) return;
+  var list = document.getElementById('orderList');
+  var orders = conv._orders || [];
+
+  if (orders.length === 0) {
+    list.innerHTML = '<div class="text-xs text-gray-400 text-center py-3">暂无订单数据</div>';
+    return;
+  }
+
+  // 按订单号分组
+  var grouped = {};
+  var orderOrder = [];
+  for (var i = 0; i < orders.length; i++) {
+    var o = orders[i];
+    if (!grouped[o.order_id]) { grouped[o.order_id] = []; orderOrder.push(o.order_id); }
+    grouped[o.order_id].push(o);
+  }
+
+  var html = '';
+  for (var g = 0; g < orderOrder.length; g++) {
+    var oid = orderOrder[g];
+    var products = grouped[oid];
+    html += '<div class="bg-white border border-gray-200 rounded overflow-hidden text-xs">' +
+      '<div class="px-2 py-1.5 bg-gray-50 border-b border-gray-100">' +
+        '<span class="font-mono text-blue-600 font-medium">' + escapeHtml(oid) + '</span>' +
+      '</div>';
+
+    for (var p = 0; p < products.length; p++) {
+      var prod = products[p];
+      if (prod.error) {
+        html += '<div class="px-2 py-1 text-red-400">' + escapeHtml(prod.error) + '</div>';
+      } else {
+        html += '<div class="px-2 py-1 flex items-center border-t border-gray-50 gap-4">' +
+          '<span class="flex-1 text-gray-700 truncate" title="' + escapeHtml(prod.product_name || '--') + '">' + escapeHtml(prod.product_name || '--') + '</span>' +
+          '<span class="text-gray-500 w-20 text-right">' + escapeHtml(prod.purchase_date || '--') + '</span>' +
+          '<span class="text-gray-800 font-medium w-20 text-right">' + escapeHtml(prod.order_amount || '--') + '</span>' +
+        '</div>';
+      }
+    }
+    html += '</div>';
+  }
+  list.innerHTML = html;
+}
+
+async function queryProductInfo(silent) {
+  var conv = state.currentConversation;
+  if (!conv || !conv.order_ids) {
+    if (!silent) alert('当前对话没有订单号');
+    return;
+  }
+  if (state.queryingProduct) return;
+  state.queryingProduct = true;
+  var btn = document.getElementById('btnQueryOrder');
+  var loading = document.getElementById('infoLoading');
+  btn.disabled = true;
+  if (loading) loading.classList.remove('hidden');
+
+  try {
+    var resp = await API.post('/api/orders/query', { order_id: conv.order_ids });
+    if (resp.success && resp.data) {
+      state.currentConversation._orders = resp.data;
+      updateProductInfoDisplay(state.currentConversation);
+      // 保存到数据库
+      await API.put('/api/conversations/' + encodeURIComponent(conv.conversation_id) + '/orders', { orders: resp.data });
+      if (!silent) notify('已查询 ' + resp.data.length + ' 个订单', 'success');
+    } else {
+      if (!silent) alert('查询失败');
+    }
+  } catch (e) {
+    if (!silent) alert('查询出错: ' + e.message);
+  } finally {
+    state.queryingProduct = false;
+    btn.disabled = false;
+    if (loading) loading.classList.add('hidden');
+  }
+}
+
+// ==================== 对话详情 ====================
+async function openConversation(id) {
+  try {
+    const conv = await API.get('/api/conversations/' + encodeURIComponent(id));
+    state.currentConvId = id;
+    state.currentConversation = conv;
+
+    document.getElementById('emptyState').classList.add('hidden');
+    document.getElementById('detailContent').classList.remove('hidden');
+    document.getElementById('detailContent').style.display = 'flex';
+
+    const custName = conv.customer_name || conv.email;
+    document.getElementById('detailCustomer').innerHTML = escapeHtml(custName) + ' <i class="fa fa-copy text-gray-400 hover:text-blue-600 cursor-pointer text-xs" onclick="event.stopPropagation();doCopy(' + escJs(custName) + ')" title="点击复制"></i>';
+    document.getElementById('detailEmail').innerHTML = '<i class="fa fa-envelope-o mr-1"></i>' + escapeHtml(conv.email) + ' <i class="fa fa-copy text-gray-400 hover:text-blue-600 cursor-pointer text-xs" onclick="event.stopPropagation();doCopy(' + escJs(conv.email) + ')" title="点击复制"></i>';
+    document.getElementById('detailOrder').innerHTML = conv.order_ids ? '<i class="fa fa-tag mr-1"></i>' + escapeHtml(conv.order_ids) + ' <i class="fa fa-copy text-gray-400 hover:text-blue-600 cursor-pointer text-xs" onclick="event.stopPropagation();doCopy(' + escJs(conv.order_ids) + ')" title="点击复制"></i>' : '';
+    document.getElementById('detailSource').textContent = conv.source || '';
+    document.getElementById('detailCounts').innerHTML = '<i class="fa fa-inbox mr-1"></i>收信 ' + (conv.incoming_count || 0) + ' &nbsp;<i class="fa fa-paper-plane-o mr-1"></i>发信 ' + (conv.outgoing_count || 0);
+
+    // 渲染标签
+    var labelsHtml = '';
+    if (conv.labels && conv.labels.length > 0) {
+      for (var i = 0; i < conv.labels.length; i++) {
+        var lbl = conv.labels[i];
+        labelsHtml += '<span class="label-badge" style="background:' + escapeHtml(lbl.color) + '20;color:' + escapeHtml(lbl.color) + ';">' + escapeHtml(lbl.name) + '</span>';
+      }
+    }
+    document.getElementById('detailLabels').innerHTML = labelsHtml;
+
+    // 渲染跨渠道标签
+    var crossTagsHtml = '';
+    if (conv.cross_channel_tags) {
+      var tags = conv.cross_channel_tags.split(',').filter(Boolean);
+      if (tags.length > 0) {
+        for (var ti = 0; ti < tags.length; ti++) {
+          crossTagsHtml += '<span class="text-xs px-1.5 py-0.5 rounded" style="background:#fef3c7;color:#b45309;font-size:11px;" title="该客户也通过此渠道联系过">' + escapeHtml(tags[ti].trim()) + '</span>';
+        }
+      }
+    }
+    document.getElementById('detailCrossTags').innerHTML = crossTagsHtml;
+
+    document.getElementById('detailStatusSelect').value = conv.status;
+    document.getElementById('detailNotes').value = conv.notes || '';
+
+    const statusClass = conv.status === '待回复' ? 'badge-pending' : conv.status === '已回复' ? 'badge-replied' : 'badge-closed';
+    document.getElementById('detailStatus').className = 'status-badge ' + statusClass;
+    document.getElementById('detailStatus').textContent = conv.status;
+
+    // 回复邮箱
+    const replyMailbox = conv.source ? state.mailboxes.find(m => m.name === conv.source) : null;
+    document.getElementById('replyMailbox').textContent = replyMailbox ? `发件: ${replyMailbox.name}` : '';
+
+    renderThread(conv.emails || []);
+
+    // 加载已保存的订单信息
+    try {
+      var ordersResp = await API.get('/api/conversations/' + encodeURIComponent(id) + '/orders');
+      conv._orders = ordersResp.data || [];
+    } catch (e) { conv._orders = []; }
+    updateProductInfoDisplay(conv);
+
+    // 如果有订单号但没有已保存的订单数据，自动查询
+    if (conv.order_ids && (!conv._orders || conv._orders.length === 0)) {
+      queryProductInfo(true);
+    }
+    renderConvList();
+    loadTemplates();
+  } catch (err) {
+    console.error('打开对话失败:', err);
+  }
+}
+
+function closeDetail() {
+  state.currentConvId = null;
+  state.currentConversation = null;
+  document.getElementById('emptyState').classList.remove('hidden');
+  document.getElementById('detailContent').classList.add('hidden');
+  document.getElementById('detailContent').style.display = 'none';
+  renderConvList();
+}
+
+function renderThread(emails) {
+  const thread = document.getElementById('historyThread');
+  if (!emails || emails.length === 0) {
+    thread.innerHTML = '<div class="text-center text-gray-400 text-sm py-8">暂无邮件</div>';
+    return;
+  }
+
+  var html = '';
+  for (var ei = 0; ei < emails.length; ei++) {
+    var email = emails[ei];
+    var isIn = email.direction === '收';
+    var borderColor = isIn ? 'border-blue-200' : 'border-green-200';
+    var bgColor = isIn ? 'bg-blue-50/50' : 'bg-green-50/50';
+    var icon = isIn ? 'fa-arrow-down text-blue-500' : 'fa-arrow-up text-green-500';
+    var time = (email.email_time || '').replace('T', ' ').substring(0, 16);
+
+    var bodyResult = truncateBody(email.body_text || '');
+    var bodyHtml = '';
+    if (bodyResult.wasTruncated) {
+      bodyHtml += '<div class="text-sm text-gray-700 whitespace-pre-wrap" id="emailBodyTrunc_' + ei + '">' + escapeHtml(bodyResult.truncated) + '</div>';
+      bodyHtml += '<div class="text-sm text-gray-700 whitespace-pre-wrap" id="emailBodyFull_' + ei + '" style="display:none;">' + escapeHtml(bodyResult.full) + '</div>';
+      bodyHtml += '<button onclick="toggleEmailBody(' + ei + ')" class="mt-1 text-xs text-blue-500 hover:text-blue-700 focus:outline-none" id="emailBodyBtn_' + ei + '"><i class="fa fa-chevron-down"></i> 显示更多</button>';
+    } else {
+      bodyHtml += '<div class="text-sm text-gray-700 whitespace-pre-wrap">' + escapeHtml(email.body_text || '') + '</div>';
+    }
+
+    html += '<div class="border ' + borderColor + ' ' + bgColor + ' rounded-lg p-3">' +
+      '<div class="flex items-center justify-between mb-2">' +
+        '<div class="flex items-center gap-2">' +
+          '<i class="fa ' + icon + ' text-xs"></i>' +
+          '<span class="text-xs font-medium text-gray-600">' + (isIn ? '来自' : '发送至') + ': ' + escapeHtml(isIn ? email.from_email : email.to_email) + '</span>' +
+        '</div>' +
+        '<span class="text-xs text-gray-400">' + time + '</span>' +
+      '</div>' +
+      (email.subject ? '<div class="text-xs font-medium text-gray-700 mb-1">' + escapeHtml(email.subject) + '</div>' : '') +
+      bodyHtml;
+
+    // 失败重试
+    if (email.send_status === '发送失败') {
+      html += `<div class="mt-2 flex items-center gap-2">
+        <span class="text-xs text-red-600"><i class="fa fa-exclamation-triangle"></i> 发送失败</span>
+        <button onclick="retrySend('${escapeHtml(email.message_id)}')" class="text-xs px-2 py-0.5 bg-red-100 text-red-700 rounded hover:bg-red-200">重试</button>
+      </div>`;
+    }
+
+    // 附件
+    if (email.attachments && email.attachments.length > 0) {
+      html += '<div class="mt-2 flex flex-wrap gap-1">';
+      for (const att of email.attachments) {
+        const isImage = /^image\//.test(att.mime_type);
+        const isPdf = att.mime_type === 'application/pdf';
+        const canPreview = isImage || isPdf;
+        html += '<span class="text-xs bg-gray-100 px-2 py-0.5 rounded text-gray-600 inline-flex items-center gap-1">';
+        html += '<i class="fa fa-paperclip mr-1"></i>';
+        html += '<span>' + escapeHtml(att.filename) + ' (' + formatSize(att.size) + ')</span>';
+        if (canPreview) {
+          html += '<a href="/api/attachments/' + att.id + '?preview=1" target="_blank" class="text-blue-500 hover:text-blue-700 ml-1" title="预览"><i class="fa fa-eye"></i></a>';
+        }
+        html += '<a href="/api/attachments/' + att.id + '" class="text-blue-500 hover:text-blue-700 ml-0.5" title="下载"><i class="fa fa-download"></i></a>';
+        html += '</span>';
+      }
+      html += '</div>';
+    }
+
+    // 翻译
+    if (email.body_text) {
+      html += '<div class="mt-2">';
+      html += '<button onclick="translateEmail(this,\'' + email.message_id.replace(/'/g, "\\'") + '\')" class="text-xs px-2 py-0.5 text-blue-500 hover:text-blue-700 hover:bg-blue-50 rounded transition"><i class="fa fa-language mr-1"></i>翻译</button>';
+      html += '<div class="mt-1 text-sm text-gray-600 hidden bg-white border rounded p-2"></div>';
+      html += '</div>';
+    }
+
+    html += '</div>';
+  }
+  thread.innerHTML = html;
+  thread.scrollTop = thread.scrollHeight;
+}
+
+// ==================== 操作 ====================
+async function changeStatus() {
+  if (!state.currentConvId) return;
+  const status = document.getElementById('detailStatusSelect').value;
+  try {
+    await API.patch('/api/conversations/' + encodeURIComponent(state.currentConvId), { status });
+    notify('状态已更新');
+    loadConversations();
+  } catch (err) {
+    notify('更新失败: ' + err.message, 'error');
+  }
+}
+
+async function saveNotes() {
+  if (!state.currentConvId) return;
+  const notes = document.getElementById('detailNotes').value;
+  try {
+    await API.patch('/api/conversations/' + encodeURIComponent(state.currentConvId), { notes });
+  } catch (err) {
+    console.error('保存备注失败:', err);
+  }
+}
+
+function setStatusFilter(filter) {
+  state.currentFilter = filter;
+  state.convPage = 1;
+  document.querySelectorAll('[id^="filter"]').forEach(b => b.classList.remove('bg-blue-600', 'text-white'));
+  if (filter === 'all') document.getElementById('filterAll').classList.add('bg-blue-600', 'text-white');
+  else document.getElementById('filter' + (filter === '待回复' ? 'Pending' : filter === '已回复' ? 'Replied' : 'Closed')).classList.add('bg-blue-600', 'text-white');
+  loadConversations();
+}
+
+function setLabelFilter(val) {
+  state.currentLabel = val;
+  state.convPage = 1;
+  loadConversations();
+}
+
+function setSourceFilter(source) {
+  state.currentSource = source;
+  state.convPage = 1;
+  var btns = document.querySelectorAll('[id^="sourceFilter"]');
+  for (var i = 0; i < btns.length; i++) {
+    btns[i].classList.remove('bg-blue-600', 'text-white');
+  }
+  var idMap = { 'all': 'sourceFilterAll', 'Shopify留言': 'sourceFilterShopify', '阿里邮箱': 'sourceFilterAliyun', '腾讯邮箱': 'sourceFilterTencent', 'URTOM': 'sourceFilterURTOM' };
+  var btn = document.getElementById(idMap[source]);
+  if (btn) {
+    btn.classList.add('bg-blue-600', 'text-white');
+  }
+  loadConversations();
+}
+
+async function loadLabels() {
+  try {
+    state.allLabels = await API.get('/api/labels');
+    const sel = document.getElementById('labelFilter');
+    sel.innerHTML = '<option value="all">全部标签 ▾</option>';
+    for (const lbl of state.allLabels) {
+      sel.innerHTML += `<option value="${lbl.id}">${escapeHtml(lbl.name)} (${lbl.count})</option>`;
+    }
+    sel.value = state.currentLabel;
+  } catch (err) {
+    console.error('加载标签失败:', err);
+  }
+}
+
+// ==================== 右键菜单 ====================
+function showCtxMenu(e, convId) {
+  e.preventDefault();
+  e.stopPropagation();
+  state.ctxConvId = convId;
+
+  // 获取当前对话已有的标签 ID
+  var conv = state.conversations.find(function(c) { return c.conversation_id === convId; });
+  var existingNames = conv && conv.label_names ? conv.label_names.split(',').map(function(s) { return s.trim(); }) : [];
+  state.ctxLabelIds = [];
+  for (var i = 0; i < state.allLabels.length; i++) {
+    if (existingNames.indexOf(state.allLabels[i].name) >= 0) {
+      state.ctxLabelIds.push(state.allLabels[i].id);
+    }
+  }
+
+  renderCtxLabelList();
+  renderCtxStatusList();
+
+  var menu = document.getElementById('ctxMenu');
+  menu.style.display = 'block';
+  menu.style.left = e.clientX + 'px';
+  menu.style.top = e.clientY + 'px';
+  var rect = menu.getBoundingClientRect();
+  if (rect.right > window.innerWidth) menu.style.left = (e.clientX - rect.width) + 'px';
+  if (rect.bottom > window.innerHeight) menu.style.top = (e.clientY - rect.height) + 'px';
+
+  document.getElementById('ctxLabelInput').value = '';
+}
+
+function renderCtxStatusList() {
+  var el = document.getElementById('ctxStatusList');
+  var conv = state.conversations.find(function(c) { return c.conversation_id === state.ctxConvId; });
+  var currentStatus = conv ? conv.status : '';
+  var statuses = [
+    { value: '待回复', label: '待回复', color: '#f59e0b' },
+    { value: '已回复', label: '已回复', color: '#10b981' },
+    { value: '已关闭', label: '已关闭', color: '#6b7280' }
+  ];
+  var html = '';
+  for (var i = 0; i < statuses.length; i++) {
+    var s = statuses[i];
+    var active = currentStatus === s.value;
+    html += '<div class="ctx-menu-item" onclick="changeCtxStatus(&quot;' + s.value + '&quot;)" style="cursor:pointer;' + (active ? 'background:#f1f5f9;font-weight:600;' : '') + '">' +
+      '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + s.color + ';"></span>' +
+      s.label + (active ? ' <span style="font-size:10px;color:#3b82f6;">✓</span>' : '') +
+      '</div>';
+  }
+  el.innerHTML = html;
+}
+
+async function changeCtxStatus(newStatus) {
+  if (!state.ctxConvId) return;
+  try {
+    await API.patch('/api/conversations/' + encodeURIComponent(state.ctxConvId), { status: newStatus });
+    // 更新本地数据
+    var conv = state.conversations.find(function(c) { return c.conversation_id === state.ctxConvId; });
+    if (conv) conv.status = newStatus;
+    renderCtxStatusList();
+    loadConversations();
+    if (state.currentConvId === state.ctxConvId) openConversation(state.currentConvId);
+    hideCtxMenu();
+  } catch (err) {
+    notify('修改状态失败: ' + err.message, 'error');
+  }
+}
+
+function toggleEmailBody(idx) {
+  var truncEl = document.getElementById('emailBodyTrunc_' + idx);
+  var fullEl = document.getElementById('emailBodyFull_' + idx);
+  var btnEl = document.getElementById('emailBodyBtn_' + idx);
+  if (!truncEl || !fullEl || !btnEl) return;
+  var expanded = fullEl.style.display !== 'none';
+  if (expanded) {
+    truncEl.style.display = '';
+    fullEl.style.display = 'none';
+    btnEl.innerHTML = '<i class="fa fa-chevron-down"></i> 显示更多';
+  } else {
+    truncEl.style.display = 'none';
+    fullEl.style.display = '';
+    btnEl.innerHTML = '<i class="fa fa-chevron-up"></i> 显示更少';
+  }
+}
+
+function hideCtxMenu() {
+  document.getElementById('ctxMenu').style.display = 'none';
+  state.ctxConvId = null;
+  state.ctxLabelIds = [];
+}
+
+function renderCtxLabelList() {
+  var el = document.getElementById('ctxLabelList');
+  var html = '';
+  for (var i = 0; i < state.allLabels.length; i++) {
+    var lbl = state.allLabels[i];
+    var checked = state.ctxLabelIds.indexOf(lbl.id) >= 0;
+    html += '<label class="ctx-menu-item" style="cursor:pointer;display:flex;align-items:center;gap:6px;">' +
+      '<input type="checkbox" ' + (checked ? 'checked' : '') + ' onchange="toggleCtxLabel(' + lbl.id + ', this.checked)" style="accent-color:' + escapeHtml(lbl.color) + ';width:14px;height:14px;flex-shrink:0;">' +
+      '<span style="display:inline-block;width:8px;height:8px;border-radius:50%;background:' + escapeHtml(lbl.color) + ';flex-shrink:0;"></span>' +
+      '<span style="flex:1;overflow:hidden;text-overflow:ellipsis;white-space:nowrap;">' + escapeHtml(lbl.name) + '</span>' +
+      '</label>';
+  }
+  if (state.allLabels.length === 0) {
+    html = '<div class="text-xs text-gray-400 px-3 py-2">暂无标签，在下方创建</div>';
+  }
+  el.innerHTML = html;
+}
+
+function toggleCtxLabel(labelId, add) {
+  if (add) {
+    if (state.ctxLabelIds.indexOf(labelId) < 0) state.ctxLabelIds.push(labelId);
+  } else {
+    var idx = state.ctxLabelIds.indexOf(labelId);
+    if (idx >= 0) state.ctxLabelIds.splice(idx, 1);
+  }
+  saveCtxLabels();
+}
+
+async function createCtxLabel() {
+  var input = document.getElementById('ctxLabelInput');
+  var name = input.value.trim();
+  if (!name) return;
+  try {
+    var result = await API.post('/api/labels', { name: name });
+    state.allLabels.push({ id: result.id, name: result.name, color: result.color, count: 0 });
+    state.ctxLabelIds.push(result.id);
+    input.value = '';
+    renderCtxLabelList();
+    saveCtxLabels();
+    loadLabels();
+  } catch (err) {
+    notify('创建标签失败: ' + err.message, 'error');
+  }
+}
+
+async function saveCtxLabels() {
+  if (!state.ctxConvId) return;
+  try {
+    await API.put('/api/conversations/' + encodeURIComponent(state.ctxConvId) + '/labels', { label_ids: state.ctxLabelIds });
+    loadLabels();
+    if (state.currentConvId === state.ctxConvId) openConversation(state.currentConvId);
+    else loadConversations();
+  } catch (err) {
+    notify('保存标签失败: ' + err.message, 'error');
+  }
+}
+
+document.addEventListener('click', function(e) {
+  var menu = document.getElementById('ctxMenu');
+  if (menu.style.display === 'block' && !menu.contains(e.target)) {
+    hideCtxMenu();
+  }
+});
+
+async function manualSync() {
+  try {
+    notify('开始同步...');
+    await API.post('/api/imap/sync', {});
+  } catch (err) {
+    notify('同步失败: ' + err.message, 'error');
+  }
+}
+
+
+// Ctrl+B 加粗快捷键 — 在回复区选中文字后按 Ctrl+B 包裹 **text**
+(function() {
+  function handleBoldShortcut(e) {
+    if ((e.ctrlKey || e.metaKey) && e.key === 'b') {
+      e.preventDefault();
+      var ta = e.target;
+      var start = ta.selectionStart;
+      var end = ta.selectionEnd;
+      var text = ta.value;
+      var before = text.substring(0, start);
+      var sel = text.substring(start, end);
+      var after = text.substring(end);
+
+      if (sel.length === 0) {
+        // 无选中：插入 **** 并将光标放在中间
+        ta.value = before + '****' + after;
+        ta.selectionStart = start + 2;
+        ta.selectionEnd = start + 2;
+      } else if (sel.substring(0, 2) === '**' && sel.substring(sel.length - 2) === '**') {
+        // 已加粗：去除 ** 标记
+        var inner = sel.substring(2, sel.length - 2);
+        ta.value = before + inner + after;
+        ta.selectionStart = start;
+        ta.selectionEnd = start + inner.length;
+      } else {
+        // 选中文字：包裹 ** **
+        ta.value = before + '**' + sel + '**' + after;
+        ta.selectionStart = start;
+        ta.selectionEnd = start + sel.length + 4;
+      }
+
+      ta.dispatchEvent(new Event('input', { bubbles: true }));
+    }
+  }
+
+  var replyText = document.getElementById('replyText');
+  var replyTextTemplate = document.getElementById('replyTextTemplate');
+  if (replyText) replyText.addEventListener('keydown', handleBoldShortcut);
+  if (replyTextTemplate) replyTextTemplate.addEventListener('keydown', handleBoldShortcut);
+})();
+// ==================== 回复 ====================
+var replyDirectFiles = [];
+var replyTemplateAttachments = [];
+var smReplyDirectFiles = [];
+var smReplyTemplateAttachments = [];
+
+function updateAttachmentList() {
+  var input = document.getElementById('replyAttachments');
+  var files = input.files;
+  for (var i = 0; i < files.length; i++) replyDirectFiles.push(files[i]);
+  // 用 DataTransfer 重建 input.files，支持累加
+  var dt = new DataTransfer();
+  for (var i = 0; i < replyDirectFiles.length; i++) dt.items.add(replyDirectFiles[i]);
+  input.files = dt.files;
+  renderReplyAttachments();
+}
+
+function removeReplyDirectFile(index) {
+  replyDirectFiles.splice(index, 1);
+  var dt = new DataTransfer();
+  for (var i = 0; i < replyDirectFiles.length; i++) dt.items.add(replyDirectFiles[i]);
+  document.getElementById('replyAttachments').files = dt.files;
+  renderReplyAttachments();
+}
+
+function removeReplyTemplateAttachment(index) {
+  replyTemplateAttachments.splice(index, 1);
+  renderReplyAttachments();
+}
+
+function renderReplyAttachments() {
+  var html = '';
+  for (var i = 0; i < replyDirectFiles.length; i++) {
+    html += '<span class="inline-flex items-center gap-1 bg-blue-50 text-blue-700 text-xs px-2 py-1 rounded mr-1 mb-1"><i class="fa fa-file-o"></i> ' + escapeHtml(replyDirectFiles[i].name) + ' <button type="button" onclick="removeReplyDirectFile(' + i + ')" class="text-red-400 hover:text-red-600 ml-0.5">&times;</button></span>';
+  }
+  for (var i = 0; i < replyTemplateAttachments.length; i++) {
+    var displayName = attachmentDisplayName(replyTemplateAttachments[i]);
+    html += '<span class="inline-flex items-center gap-1 bg-purple-50 text-purple-700 text-xs px-2 py-1 rounded mr-1 mb-1"><i class="fa fa-paperclip"></i> ' + escapeHtml(displayName) + ' <button type="button" onclick="removeReplyTemplateAttachment(' + i + ')" class="text-red-400 hover:text-red-600 ml-0.5">&times;</button></span>';
+  }
+  document.getElementById('attachmentList').innerHTML = html;
+}
+
+function updateSmAttachmentList() {
+  var input = document.getElementById('smReplyAttachments');
+  var files = input.files;
+  for (var i = 0; i < files.length; i++) smReplyDirectFiles.push(files[i]);
+  var dt = new DataTransfer();
+  for (var i = 0; i < smReplyDirectFiles.length; i++) dt.items.add(smReplyDirectFiles[i]);
+  input.files = dt.files;
+  renderSmAttachments();
+}
+
+function removeSmDirectFile(index) {
+  smReplyDirectFiles.splice(index, 1);
+  var dt = new DataTransfer();
+  for (var i = 0; i < smReplyDirectFiles.length; i++) dt.items.add(smReplyDirectFiles[i]);
+  document.getElementById('smReplyAttachments').files = dt.files;
+  renderSmAttachments();
+}
+
+function removeSmTemplateAttachment(index) {
+  smReplyTemplateAttachments.splice(index, 1);
+  renderSmAttachments();
+}
+
+function renderSmAttachments() {
+  var html = '';
+  for (var i = 0; i < smReplyDirectFiles.length; i++) {
+    html += '<span class="inline-flex items-center gap-1 bg-blue-50 text-blue-700 text-xs px-2 py-1 rounded mr-1 mb-1"><i class="fa fa-file-o"></i> ' + escapeHtml(smReplyDirectFiles[i].name) + ' <button type="button" onclick="removeSmDirectFile(' + i + ')" class="text-red-400 hover:text-red-600 ml-0.5">&times;</button></span>';
+  }
+  for (var i = 0; i < smReplyTemplateAttachments.length; i++) {
+    var displayName = attachmentDisplayName(smReplyTemplateAttachments[i]);
+    html += '<span class="inline-flex items-center gap-1 bg-purple-50 text-purple-700 text-xs px-2 py-1 rounded mr-1 mb-1"><i class="fa fa-paperclip"></i> ' + escapeHtml(displayName) + ' <button type="button" onclick="removeSmTemplateAttachment(' + i + ')" class="text-red-400 hover:text-red-600 ml-0.5">&times;</button></span>';
+  }
+  document.getElementById('smAttachmentList').innerHTML = html;
+}
+
+function buildSmFormData(text, subject) {
+  var fd = new FormData();
+  fd.append('subject', subject);
+  fd.append('body_text', text);
+  fd.append('mailbox_email', state.smReplyMailbox);
+  var files = document.getElementById('smReplyAttachments').files;
+  for (var i = 0; i < files.length; i++) {
+    fd.append('attachments', files[i]);
+  }
+  if (smReplyTemplateAttachments.length > 0) {
+    fd.append('template_attachments', smReplyTemplateAttachments.join(','));
+  }
+  return fd;
+}
+
+function buildFormData(text, subject) {
+  var conv = state.currentConversation;
+  var lastEmail = conv.emails && conv.emails.length > 0 ? conv.emails[conv.emails.length - 1] : null;
+  var ourEmail = lastEmail ? (lastEmail.direction === '收' ? lastEmail.to_email : lastEmail.from_email) : '';
+  var replyMailbox = state.mailboxes.find(function(m) { return m.email === ourEmail; }) || state.mailboxes[0];
+
+  var fd = new FormData();
+  fd.append('conversation_id', conv.conversation_id);
+  fd.append('to_email', conv.email);
+  fd.append('body_text', text);
+  fd.append('mailbox_email', replyMailbox.email);
+  fd.append('in_reply_to', lastEmail?.message_id || '');
+  fd.append('references', lastEmail?.references_text || lastEmail?.message_id || '');
+  var autoSubj = (function() {
+    var lastSubj = (lastEmail && lastEmail.subject) ? lastEmail.subject : '';
+    return 'Re: ' + lastSubj.replace(/^(Re:\s*)+/i, '');
+  })();
+  fd.append('subject', subject || autoSubj);
+
+  var files = document.getElementById('replyAttachments').files;
+  for (var i = 0; i < files.length; i++) {
+    fd.append('attachments', files[i]);
+  }
+  if (replyTemplateAttachments.length > 0) {
+    fd.append('template_attachments', replyTemplateAttachments.join(','));
+  }
+  return fd;
+}
+
+function switchReplyTab(tab) {
+  state.replyTab = tab;
+  document.getElementById('aiMode').classList.toggle('hidden', tab !== 'ai');
+  document.getElementById('templateMode').classList.toggle('hidden', tab !== 'template');
+  document.getElementById('tabAI').className = 'reply-tab px-3 py-1 rounded-l text-xs ' + (tab === 'ai' ? 'bg-purple-600 text-white' : 'bg-purple-200 text-purple-700') + ' font-medium';
+  document.getElementById('tabTemplate').className = 'reply-tab px-3 py-1 rounded-r text-xs ' + (tab === 'template' ? 'bg-purple-600 text-white' : 'bg-purple-200 text-purple-700') + ' font-medium';
+  document.getElementById('btnSendAI').classList.toggle('hidden', tab !== 'ai');
+  document.getElementById('btnSendTemplate').classList.toggle('hidden', tab !== 'template');
+  if (tab !== 'template') {
+    document.getElementById('templateAttachmentHint').classList.add('hidden');
+  }
+}
+
+async function generateAI() {
+  if (!state.currentConvId) return;
+  var btn = document.getElementById('btnGenerate');
+  btn.disabled = true;
+  btn.innerHTML = '<i class="fa fa-spinner fa-spin mr-1"></i>生成中...';
+  try {
+    var instruction = document.getElementById('aiInstruction').value.trim();
+    await API.post('/api/ai/generate', { conversation_id: state.currentConvId, instruction: instruction });
+  } catch (err) {
+    notify('AI 生成失败: ' + err.message, 'error');
+    btn.disabled = false;
+    btn.innerHTML = '<i class="fa fa-magic mr-1"></i>生成 AI 回复';
+  }
+}
+
+function loadTemplate() {
+  var id = document.getElementById('templateSelect').value;
+  if (!id) { document.getElementById('templateSubject').value = ''; document.getElementById('replyTextTemplate').value = ''; return; }
+
+  const t = state.templates.find(t => t.id == id);
+  if (!t) return;
+
+  const conv = state.currentConversation || {};
+  const vars = {
+    '{customer_name}': conv.customer_name || '',
+    '{客户名称}': conv.customer_name || '',
+    '{order_id}': (conv.order_ids || '').split(',')[0] || '',
+    '{订单号}': (conv.order_ids || '').split(',')[0] || ''
+  };
+
+  let subject = t.subject;
+  let body = t.body;
+  for (const [k, v] of Object.entries(vars)) {
+    subject = subject.split(k).join(v);
+    body = body.split(k).join(v);
+  }
+
+  document.getElementById('templateSubject').value = subject;
+  document.getElementById('replyTextTemplate').value = body;
+  var hint = document.getElementById('templateAttachmentHint');
+  if (t && t.attachment) {
+    var tplAttachments = t.attachment.split(',').filter(Boolean);
+    hint.textContent = '模板附件 (' + tplAttachments.length + '个): ' + tplAttachments.map(function(a) { return attachmentDisplayName(a); }).join(', ');
+    hint.classList.remove('hidden');
+    replyTemplateAttachments = tplAttachments.slice();
+    renderReplyAttachments();
+  } else {
+    hint.classList.add('hidden');
+    replyTemplateAttachments = [];
+    renderReplyAttachments();
+  }
+}
+
+async function sendReply() {
+  var conv = state.currentConversation;
+  if (!conv) return;
+  var text = document.getElementById('replyText').value.trim();
+  if (!text) { notify('请输入回复内容', 'error'); return; }
+  var subject = document.getElementById('replySubject').value.trim();
+
+  var btn = document.getElementById('btnSendAI');
+  btn.disabled = true;
+  btn.innerHTML = '<i class="fa fa-spinner fa-spin mr-1"></i>发送中...';
+
+  try {
+    var fd = buildFormData(text, subject);
+    var res = await fetch('/api/emails/send', { method: 'POST', body: fd });
+    var data = await res.json();
+    if (data.send_status === '已发送') {
+      document.getElementById('replyText').value = '';
+      document.getElementById('replySubject').value = '';
+      document.getElementById('replyAttachments').value = '';
+      replyDirectFiles = [];
+      replyTemplateAttachments = [];
+      updateAttachmentList();
+      notify('发送成功');
+    } else {
+      notify('发送失败: ' + (data.error || '未知错误'), 'error');
+    }
+  } catch (err) {
+    notify('发送失败: ' + err.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="fa fa-paper-plane mr-1"></i>发送回复';
+  }
+}
+
+async function sendReplyTemplate() {
+  var conv = state.currentConversation;
+  if (!conv) return;
+  var subject = document.getElementById('templateSubject').value.trim();
+  var text = document.getElementById('replyTextTemplate').value.trim();
+  if (!text) { notify('请输入回复内容', 'error'); return; }
+
+  var btn = document.getElementById('btnSendTemplate');
+  btn.disabled = true;
+  btn.innerHTML = '<i class="fa fa-spinner fa-spin mr-1"></i>发送中...';
+
+  try {
+    var fd = buildFormData(text, subject);
+    var res = await fetch('/api/emails/send', { method: 'POST', body: fd });
+    var data = await res.json();
+    if (data.send_status === '已发送') {
+      document.getElementById('replyTextTemplate').value = '';
+      document.getElementById('templateSubject').value = '';
+      document.getElementById('replyAttachments').value = '';
+      replyDirectFiles = [];
+      replyTemplateAttachments = [];
+      updateAttachmentList();
+      document.getElementById('templateAttachmentHint').classList.add('hidden');
+      notify('发送成功');
+    } else {
+      notify('发送失败: ' + (data.error || '未知错误'), 'error');
+    }
+  } catch (err) {
+    notify('发送失败: ' + err.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="fa fa-paper-plane mr-1"></i>发送回复';
+  }
+}
+
+async function retrySend(messageId) {
+  try {
+    const res = await API.post('/api/emails/retry', { message_id: messageId });
+    if (res.send_status === '已发送') notify('重试成功');
+    else notify('重试失败: ' + (res.error || '未知错误'), 'error');
+  } catch (err) {
+    notify('重试失败: ' + err.message, 'error');
+  }
+}
+
+async function translateEmail(btn, messageId) {
+  const parent = btn.parentElement;
+  const resultDiv = parent.querySelector('div');
+  const emailEl = parent.parentElement;
+  const bodyEl = emailEl.querySelector('.whitespace-pre-wrap');
+  const text = bodyEl ? bodyEl.textContent.trim() : '';
+
+  if (!text) { notify('无内容可翻译', 'error'); return; }
+
+  // 如果已显示翻译，切换隐藏
+  if (!resultDiv.classList.contains('hidden')) {
+    resultDiv.classList.add('hidden');
+    btn.innerHTML = '<i class="fa fa-language mr-1"></i>翻译';
+    return;
+  }
+
+  btn.innerHTML = '<i class="fa fa-spinner fa-spin mr-1"></i>翻译中...';
+  btn.disabled = true;
+
+  try {
+    const res = await API.post('/api/translate', { text: text });
+    resultDiv.textContent = res.translated;
+    resultDiv.classList.remove('hidden');
+    btn.innerHTML = '<i class="fa fa-language mr-1"></i>收起翻译';
+  } catch (err) {
+    notify('翻译失败: ' + err.message, 'error');
+    btn.innerHTML = '<i class="fa fa-language mr-1"></i>翻译';
+  }
+  btn.disabled = false;
+}
+
+async function toggleTranslateAI() {
+  const subjectTa = document.getElementById('replySubject');
+  const bodyTa = document.getElementById('replyText');
+  const btn = document.getElementById('btnTranslateAI');
+
+  // 如果已翻译，恢复原文
+  if (state.aiTranslated) {
+    subjectTa.value = state.aiOriginalSubject;
+    bodyTa.value = state.aiOriginalBody;
+    state.aiTranslated = false;
+    btn.innerHTML = '<i class="fa fa-language"></i> 翻译';
+    btn.classList.remove('bg-orange-100', 'text-orange-700');
+    btn.classList.add('bg-blue-100', 'text-blue-700');
+    return;
+  }
+
+  // 翻译前保存原文
+  state.aiOriginalSubject = subjectTa.value;
+  state.aiOriginalBody = bodyTa.value;
+
+  const subjectText = subjectTa.value.trim();
+  const bodyText = bodyTa.value.trim();
+
+  if (!subjectText && !bodyText) { notify('无内容可翻译', 'error'); return; }
+
+  btn.disabled = true;
+  btn.innerHTML = '<i class="fa fa-spinner fa-spin"></i>';
+
+  try {
+    if (subjectText) {
+      const res = await API.post('/api/translate', { text: subjectText });
+      subjectTa.value = res.translated;
+    }
+    if (bodyText) {
+      const res = await API.post('/api/translate', { text: bodyText });
+      bodyTa.value = res.translated;
+    }
+    state.aiTranslated = true;
+    btn.innerHTML = '<i class="fa fa-undo"></i> 还原';
+    btn.classList.remove('bg-blue-100', 'text-blue-700');
+    btn.classList.add('bg-orange-100', 'text-orange-700');
+  } catch (err) {
+    notify('翻译失败: ' + err.message, 'error');
+    btn.innerHTML = '<i class="fa fa-language"></i> 翻译';
+  }
+  btn.disabled = false;
+}
+
+// ==================== 设置 ====================
+function openSettings() { document.getElementById('settingsModal').classList.remove('hidden'); switchSettingsTab('mailboxes'); loadSettingsMailboxes(); }
+function closeSettings() { document.getElementById('settingsModal').classList.add('hidden'); }
+
+function switchSettingsTab(tab) {
+  ['mailboxes', 'ai'].forEach(t => {
+    document.getElementById('settings' + t.charAt(0).toUpperCase() + t.slice(1)).classList.toggle('hidden', t !== tab);
+    document.getElementById('setTab' + t.charAt(0).toUpperCase() + t.slice(1)).className = t === tab ?
+      'px-4 py-2 text-sm font-medium text-blue-600 border-b-2 border-blue-600' :
+      'px-4 py-2 text-sm font-medium text-gray-500';
+  });
+  if (tab === 'mailboxes') loadSettingsMailboxes();
+  if (tab === 'ai') loadSettingsAI();
+}
+
+async function loadSettingsMailboxes() {
+  try {
+    const boxes = await API.get('/api/mailboxes');
+    const list = document.getElementById('mailboxList');
+    if (boxes.length === 0) {
+      list.innerHTML = '<div class="text-gray-400 text-sm text-center py-4">暂无邮箱，点击上方"添加邮箱"按钮添加</div>';
+      return;
+    }
+    list.innerHTML = boxes.map(m => `
+      <div class="flex items-center justify-between border rounded-lg p-3 bg-white">
+        <div class="flex-1">
+          <span class="text-sm font-medium">${escapeHtml(m.name)}</span>
+          <span class="text-xs text-gray-400 ml-2">${escapeHtml(m.email)}</span>
+          <span class="text-xs ml-2 ${m.enabled ? 'text-green-600' : 'text-red-500'}">${m.enabled ? '启用' : '停用'}</span>
+        </div>
+        <div class="flex gap-2">
+          <button onclick="editMailbox(${m.id})" class="text-xs text-blue-600 hover:underline">编辑</button>
+          <button onclick="deleteMailbox(${m.id})" class="text-xs text-red-500 hover:underline">删除</button>
+        </div>
+      </div>`).join('');
+  } catch (err) {
+    document.getElementById('mailboxList').innerHTML = '<div class="text-red-500 text-sm">加载失败: ' + escapeHtml(err.message) + '</div>';
+  }
+}
+
+let editingMailboxId = null;
+function showMailboxForm(mailbox) {
+  editingMailboxId = mailbox ? mailbox.id : null;
+  state.mailboxTestPassed = !!mailbox; // 编辑模式默认通过
+  const f = document.getElementById('mailboxForm');
+  f.classList.remove('hidden');
+  f.innerHTML = `
+    <h5 class="text-sm font-bold mb-3">${editingMailboxId ? '编辑邮箱' : '添加邮箱'}</h5>
+    <div class="grid grid-cols-2 gap-2">
+      ${field('名称', 'name', mailbox?.name || '')}
+      ${field('邮箱地址', 'email', mailbox?.email || '')}
+      ${field('授权码', 'auth_code', mailbox?.auth_code || '', 'password')}
+      ${field('IMAP服务器', 'imap_host', mailbox?.imap_host || '')}
+      ${field('IMAP端口', 'imap_port', mailbox?.imap_port || '993')}
+      ${field('SMTP服务器', 'smtp_host', mailbox?.smtp_host || '')}
+      ${field('SMTP端口', 'smtp_port', mailbox?.smtp_port || '465')}
+      ${field('已发送文件夹', 'sent_folder', mailbox?.sent_folder || '')}
+      ${field('排序序号', 'sort_order', mailbox?.sort_order || '0')}
+      <div><label class="text-xs text-gray-500">启用</label><select id="mf_enabled" class="w-full border rounded px-2 py-1 text-sm"><option value="1" ${mailbox?.enabled !== 0 ? 'selected' : ''}>启用</option><option value="0" ${mailbox?.enabled === 0 ? 'selected' : ''}>停用</option></select></div>
+    </div>
+    <div id="testResult" class="mt-3 text-xs space-y-1 hidden"></div>
+    <div class="mt-3 flex gap-2">
+      ${editingMailboxId ? '' : `<button onclick="testMailboxConnection()" id="btnTest" class="text-xs px-3 py-1 bg-green-600 text-white rounded hover:bg-green-700"><i class="fa fa-plug mr-1"></i>测试连接</button>`}
+      <button onclick="saveMailbox()" id="btnSave" class="text-xs px-3 py-1 bg-blue-600 text-white rounded ${editingMailboxId ? '' : 'opacity-50 cursor-not-allowed'}" ${editingMailboxId ? '' : 'disabled'}>${editingMailboxId ? '保存' : '先测试连接再保存'}</button>
+      <button onclick="document.getElementById('mailboxForm').classList.add('hidden')" class="text-xs px-3 py-1 bg-gray-200 rounded">取消</button>
+    </div>`;
+
+  function field(label, key, value, type = 'text') {
+    return `<div><label class="text-xs text-gray-500">${label}</label><input id="mf_${key}" type="${type}" value="${escapeHtml(String(value))}" class="w-full border rounded px-2 py-1 text-sm"></div>`;
+  }
+}
+
+async function testMailboxConnection() {
+  const btn = document.getElementById('btnTest');
+  const saveBtn = document.getElementById('btnSave');
+  const resultDiv = document.getElementById('testResult');
+
+  const data = {};
+  ['name', 'email', 'auth_code', 'imap_host', 'imap_port', 'smtp_host', 'smtp_port', 'sent_folder'].forEach(k => {
+    const el = document.getElementById('mf_' + k);
+    if (el) data[k] = el.value;
+  });
+  data.imap_port = parseInt(data.imap_port) || 993;
+  data.smtp_port = parseInt(data.smtp_port) || 465;
+
+  btn.disabled = true;
+  btn.innerHTML = '<i class="fa fa-spinner fa-spin mr-1"></i>测试中...';
+  resultDiv.classList.remove('hidden');
+  resultDiv.innerHTML = '<div class="text-blue-600">正在测试连接...</div>';
+
+  try {
+    const res = await API.post('/api/mailboxes/test', data);
+    let html = '';
+
+    if (res.imap) {
+      if (res.imap.ok) {
+        html += `<div class="text-green-600"><i class="fa fa-check-circle"></i> IMAP 连接成功</div>`;
+      } else {
+        html += `<div class="text-red-500"><i class="fa fa-times-circle"></i> IMAP 连接失败: ${escapeHtml(res.imap.error)}</div>`;
+      }
+    }
+
+    if (res.smtp) {
+      if (res.smtp.ok) {
+        html += `<div class="text-green-600"><i class="fa fa-check-circle"></i> SMTP 连接成功</div>`;
+      } else {
+        html += `<div class="text-red-500"><i class="fa fa-times-circle"></i> SMTP 连接失败: ${escapeHtml(res.smtp.error)}</div>`;
+      }
+    }
+
+    if (res.sentFolder && res.imap.ok) {
+      html += `<div class="text-gray-500"><i class="fa fa-folder"></i> 已发送文件夹: ${escapeHtml(res.sentFolder)}</div>`;
+      // 自动填入已发送文件夹
+      const sfEl = document.getElementById('mf_sent_folder');
+      if (sfEl && !sfEl.value) sfEl.value = res.sentFolder;
+    }
+
+    if (res.ok) {
+      html += `<div class="text-green-700 font-medium mt-1">连通性测试通过，可以保存</div>`;
+      state.mailboxTestPassed = true;
+      saveBtn.disabled = false;
+      saveBtn.className = 'text-xs px-3 py-1 bg-blue-600 text-white rounded hover:bg-blue-700';
+      saveBtn.textContent = '保存并拉取邮件';
+    } else {
+      html += `<div class="text-red-600 font-medium mt-1">连通性测试未通过，请检查配置</div>`;
+      state.mailboxTestPassed = false;
+      saveBtn.disabled = true;
+      saveBtn.className = 'text-xs px-3 py-1 bg-blue-600 text-white rounded opacity-50 cursor-not-allowed';
+      saveBtn.textContent = '先测试连接再保存';
+    }
+
+    resultDiv.innerHTML = html;
+  } catch (err) {
+    resultDiv.innerHTML = `<div class="text-red-500"><i class="fa fa-times-circle"></i> 测试失败: ${escapeHtml(err.message)}</div>`;
+    state.mailboxTestPassed = false;
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '<i class="fa fa-plug mr-1"></i>测试连接';
+  }
+}
+
+async function saveMailbox() {
+  const data = {};
+  ['name', 'email', 'auth_code', 'imap_host', 'imap_port', 'smtp_host', 'smtp_port', 'sent_folder', 'sort_order'].forEach(k => {
+    const el = document.getElementById('mf_' + k);
+    if (el) data[k] = el.value;
+  });
+  data.enabled = parseInt(document.getElementById('mf_enabled').value);
+  data.imap_port = parseInt(data.imap_port) || 993;
+  data.smtp_port = parseInt(data.smtp_port) || 465;
+  data.sort_order = parseInt(data.sort_order) || 0;
+
+  try {
+    if (editingMailboxId) {
+      await API.put('/api/mailboxes/' + editingMailboxId, data);
+      document.getElementById('mailboxForm').classList.add('hidden');
+      loadSettingsMailboxes();
+      loadMailboxes();
+      notify('邮箱已更新');
+    } else {
+      // 新增：必须通过连通性测试
+      if (!state.mailboxTestPassed) {
+        notify('请先通过连通性测试', 'error');
+        return;
+      }
+      const res = await API.post('/api/mailboxes', data);
+      if (res.ok) {
+        document.getElementById('mailboxForm').classList.add('hidden');
+        loadSettingsMailboxes();
+        loadMailboxes();
+        notify(`邮箱已保存，正在拉取最近邮件...（IMAP: ${res.imap_ok ? 'OK' : 'FAIL'}, SMTP: ${res.smtp_ok ? 'OK' : 'FAIL'}）`);
+      } else {
+        notify('保存失败: ' + (res.error || '未知错误'), 'error');
+      }
+    }
+  } catch (err) {
+    notify('保存失败: ' + err.message, 'error');
+  }
+}
+
+async function deleteMailbox(id) {
+  if (!confirm('确定删除该邮箱？')) return;
+  try {
+    await API.del('/api/mailboxes/' + id);
+    loadSettingsMailboxes();
+    loadMailboxes();
+    notify('邮箱已删除');
+  } catch (err) {
+    notify('删除失败: ' + err.message, 'error');
+  }
+}
+
+// ==================== 模板页面 ====================
+async function switchPage(page) {
+  state.currentPage = page;
+  document.querySelectorAll('.page').forEach(function(p) { p.classList.add('hidden'); p.style.display = 'none'; });
+  var el = document.getElementById('page-' + page);
+  if (el) { el.classList.remove('hidden'); el.style.display = 'flex'; }
+  // 切换顶栏
+  var headerReview = document.getElementById('headerReview');
+  var headerTemplates = document.getElementById('headerTemplates');
+  var headerShopify = document.getElementById('headerShopify');
+  var headerCustomers = document.getElementById('headerCustomers');
+  var headerActionsReview = document.getElementById('headerActionsReview');
+  var headerActionsTemplates = document.getElementById('headerActionsTemplates');
+  var headerActionsShopify = document.getElementById('headerActionsShopify');
+  var headerActionsCustomers = document.getElementById('headerActionsCustomers');
+  // 全部隐藏
+  headerReview.style.display = 'none';
+  headerTemplates.style.display = 'none';
+  if (headerShopify) headerShopify.style.display = 'none';
+  if (headerCustomers) headerCustomers.style.display = 'none';
+  if (headerActionsReview) headerActionsReview.style.display = 'none';
+  if (headerActionsTemplates) headerActionsTemplates.style.display = 'none';
+  if (headerActionsShopify) headerActionsShopify.style.display = 'none';
+  if (headerActionsCustomers) headerActionsCustomers.style.display = 'none';
+  // 显示对应页面
+  if (page === 'templates') {
+    headerTemplates.style.display = '';
+    if (headerActionsTemplates) headerActionsTemplates.style.display = '';
+    loadTemplateCards();
+  } else if (page === 'customers') {
+    if (headerCustomers) headerCustomers.style.display = '';
+    if (headerActionsCustomers) headerActionsCustomers.style.display = '';
+    loadCustomers();
+  } else if (page === 'shopify') {
+    if (headerShopify) headerShopify.style.display = '';
+    if (headerActionsShopify) headerActionsShopify.style.display = '';
+    loadShopifyMessages();
+  } else {
+    headerReview.style.display = '';
+    if (headerActionsReview) headerActionsReview.style.display = '';
+  }
+  renderMailboxNav();
+  if (page === 'review') { state.convPage = 1; loadConversations(); loadMailboxes(); loadLabels(); }
+}
+
+
+
+
+
+// ==================== 模板页面 ====================
+async function loadTemplateCards() {
+  try {
+    const templates = await API.get('/api/templates');
+    renderTemplateCards(templates);
+  } catch (err) {
+    console.error('加载模板失败:', err);
+    document.getElementById('tplCardGrid').innerHTML = '<div class="text-center text-red-400 text-sm py-12 col-span-2">加载失败</div>';
+  }
+}
+
+function renderTemplateCards(templates) {
+  const grid = document.getElementById('tplCardGrid');
+  document.getElementById('tplCount').textContent = templates.length;
+  if (templates.length === 0) {
+    grid.innerHTML = '<div class="text-center text-gray-400 text-sm py-12 col-span-2"><i class="fa fa-file-text-o text-4xl mb-2 block"></i>暂无模板，点击上方按钮添加</div>';
+    return;
+  }
+  let html = '';
+  for (const tpl of templates) {
+    const bodyPreview = (tpl.body || '').substring(0, 120).replace(/</g, '&lt;').replace(/>/g, '&gt;');
+    var attCount = tpl.attachment ? tpl.attachment.split(',').filter(Boolean).length : 0;
+    var attHtml = attCount > 0 ? '<span class="text-green-500 text-xs flex-shrink-0"><i class="fa fa-paperclip"></i> ' + attCount + '个附件</span>' : '<span class="text-gray-300 text-xs flex-shrink-0">无附件</span>';
+    const mailboxLabel = tpl.mailbox_email ? '<span class="text-xs text-purple-600 bg-purple-50 px-2 py-0.5 rounded truncate inline-block max-w-[140px] align-middle">' + escapeHtml(tpl.mailbox_email) + '</span>' : '<span class="text-xs text-gray-400 bg-gray-100 px-2 py-0.5 rounded flex-shrink-0">通用</span>';
+    html += '<div class="bg-white rounded-lg border shadow-sm hover:shadow-md transition cursor-pointer p-4 flex flex-col justify-between" style="height:200px;" onclick="editTemplateCard(' + tpl.id + ')">' +
+      '<div class="flex-1 overflow-hidden">' +
+        '<div class="flex items-center justify-between mb-2">' +
+          '<h3 class="text-sm font-bold text-gray-800 truncate flex-1 mr-2">' + escapeHtml(tpl.title) + '</h3>' +
+          mailboxLabel +
+        '</div>' +
+        '<p class="text-xs text-gray-500 leading-relaxed line-clamp-4">' + bodyPreview + '</p>' +
+      '</div>' +
+      '<div class="flex items-center justify-between mt-2 pt-2 border-t border-gray-100">' +
+        '<span class="text-xs text-gray-400 truncate flex-1">' + escapeHtml(tpl.subject || '无主题') + '</span>' +
+        attHtml +
+      '</div>' +
+    '</div>';
+  }
+  grid.innerHTML = html;
+}
+
+var editingTplId = null;
+var uploadedAttachmentNames = [];
+
+function attachmentDisplayName(stored) {
+  return (stored || '').replace(/^\d+_/, '');
+}
+
+var tplLastFocusedField = null;
+
+function insertPlaceholder(sel) {
+  var val = sel.value;
+  if (!val) return;
+  var field = tplLastFocusedField || document.getElementById('tplBody');
+  var start = field.selectionStart || 0;
+  var end = field.selectionEnd || 0;
+  var text = field.value;
+  field.value = text.substring(0, start) + val + text.substring(end);
+  field.selectionStart = field.selectionEnd = start + val.length;
+  field.focus();
+  sel.value = '';
+}
+
+function openTemplateDialog(tpl) {
+  editingTplId = tpl ? tpl.id : null;
+  uploadedAttachmentNames = tpl && tpl.attachment ? tpl.attachment.split(',').filter(Boolean) : [];
+  document.getElementById('tplDialogTitle').textContent = tpl ? '编辑模板' : '添加模板';
+  document.getElementById('tplTitle').value = tpl ? tpl.title : '';
+  document.getElementById('tplSubject').value = tpl ? tpl.subject : '';
+  document.getElementById('tplBody').value = tpl ? tpl.body : '';
+  document.getElementById('tplAttachmentInput').value = '';
+  renderTplAttachmentList();
+  // 填充邮箱选项
+  var sel = document.getElementById('tplMailbox');
+  sel.innerHTML = '<option value="">通用（所有邮箱）</option>';
+  if (state.mailboxes) {
+    for (var i = 0; i < state.mailboxes.length; i++) {
+      var m = state.mailboxes[i];
+      var selected = tpl && tpl.mailbox_email === m.email ? ' selected' : '';
+      sel.innerHTML += '<option value="' + escapeHtml(m.email) + '"' + selected + '>' + escapeHtml(m.email) + '</option>';
+    }
+  }
+  document.getElementById('btnDeleteTpl').classList.toggle('hidden', !tpl);
+  document.getElementById('tplDialog').classList.remove('hidden');
+}
+
+function closeTemplateDialog() {
+  document.getElementById('tplDialog').classList.add('hidden');
+  editingTplId = null;
+  uploadedAttachmentNames = [];
+  document.getElementById('tplAttachmentInput').value = '';
+}
+
+function editTemplateCard(id) {
+  var tpl = state.templates.find(function(t) { return t.id === id; });
+  if (tpl) {
+    openTemplateDialog(tpl);
+  } else {
+    API.get('/api/templates').then(function(templates) {
+      var found = templates.find(function(t) { return t.id === id; });
+      if (found) openTemplateDialog(found);
+    });
+  }
+}
+
+async function saveTemplate() {
+  var data = {
+    title: document.getElementById('tplTitle').value.trim(),
+    subject: document.getElementById('tplSubject').value.trim(),
+    body: document.getElementById('tplBody').value.trim(),
+    mailbox_email: document.getElementById('tplMailbox').value
+  };
+  if (!data.title) { notify('请输入模板名称', 'error'); return; }
+  if (!data.body) { notify('请输入邮件正文', 'error'); return; }
+  if (uploadedAttachmentNames.length > 0) data.attachment = uploadedAttachmentNames.join(',');
+
+  try {
+    if (editingTplId) {
+      await API.put('/api/templates/' + editingTplId, data);
+      notify('模板已更新', 'success');
+    } else {
+      await API.post('/api/templates', data);
+      notify('模板已创建', 'success');
+    }
+    closeTemplateDialog();
+    loadTemplateCards();
+    loadTemplates(); // 刷新回复区的模板下拉
+  } catch (err) {
+    notify('保存失败: ' + err.message, 'error');
+  }
+}
+
+async function deleteTemplate() {
+  if (!editingTplId) return;
+  if (!confirm('确定删除此模板吗？')) return;
+  try {
+    await API.del('/api/templates/' + editingTplId);
+    notify('模板已删除', 'success');
+    closeTemplateDialog();
+    loadTemplateCards();
+    loadTemplates();
+  } catch (err) {
+    notify('删除失败: ' + err.message, 'error');
+  }
+}
+
+async function uploadTemplateAttachment() {
+  var input = document.getElementById('tplAttachmentInput');
+  if (!input.files[0]) { notify('请选择文件', 'error'); return; }
+  if (uploadedAttachmentNames.length >= 10) { notify('最多上传10个附件', 'error'); return; }
+  var formData = new FormData();
+  formData.append('files', input.files[0]);
+  try {
+    var resp = await fetch('/api/templates/upload', { method: 'POST', body: formData });
+    var result = await resp.json();
+    if (result.files && result.files.length > 0) {
+      uploadedAttachmentNames.push(result.files[0].stored);
+      input.value = '';
+      renderTplAttachmentList();
+      notify('附件上传成功', 'success');
+    } else {
+      notify('上传失败: ' + (result.error || '未知错误'), 'error');
+    }
+  } catch (err) {
+    notify('上传失败: ' + err.message, 'error');
+  }
+}
+
+function deleteTemplateAttachment(index) {
+  uploadedAttachmentNames.splice(index, 1);
+  renderTplAttachmentList();
+}
+
+function renderTplAttachmentList() {
+  var info = document.getElementById('tplAttachmentInfo');
+  var actions = document.getElementById('tplAttachmentActions');
+  if (uploadedAttachmentNames.length === 0) {
+    info.textContent = '';
+    actions.classList.add('hidden');
+    actions.innerHTML = '';
+  } else {
+    info.textContent = '已上传 ' + uploadedAttachmentNames.length + ' 个附件';
+    var html = '';
+    for (var i = 0; i < uploadedAttachmentNames.length; i++) {
+      var name = uploadedAttachmentNames[i];
+      var displayName = attachmentDisplayName(name);
+      html += '<div class="flex items-center gap-1 mt-1 text-xs">' +
+        '<span class="flex-1 text-gray-600 truncate">' + escapeHtml(displayName) + '</span>' +
+        '<a href="/api/templates/attachments/' + encodeURIComponent(name) + '?inline=1" target="_blank" class="text-blue-500 hover:text-blue-700 no-underline">预览</a>' +
+        '<a href="/api/templates/attachments/' + encodeURIComponent(name) + '" class="text-gray-500 hover:text-gray-700 no-underline">下载</a>' +
+        '<button type="button" onclick="deleteTemplateAttachment(' + i + ')" class="text-red-400 hover:text-red-600">删除</button>' +
+        '</div>';
+    }
+    actions.innerHTML = html;
+    actions.classList.remove('hidden');
+  }
+}
+
+
+async function loadSettingsAI() {
+  try {
+    const cfg = await API.get('/api/ai/config');
+    const f = document.getElementById('aiConfigForm');
+    const mode = cfg.mode || 'chat';
+    f.innerHTML = `
+      <div class="grid grid-cols-2 gap-3">
+        <div><label class="text-xs text-gray-500">提供商</label><input id="ai_provider" value="${escapeHtml(cfg.provider || 'openai')}" class="w-full border rounded px-2 py-1 text-sm"></div>
+        <div><label class="text-xs text-gray-500">标签</label><input id="ai_label" value="${escapeHtml(cfg.label || 'GPT')}" class="w-full border rounded px-2 py-1 text-sm"></div>
+        <div class="col-span-2"><label class="text-xs text-gray-500">API Key</label><input id="ai_api_key" type="password" value="${escapeHtml(cfg.api_key || '')}" placeholder="${cfg.api_key_masked || '未设置'}" class="w-full border rounded px-2 py-1 text-sm"></div>
+        <div class="col-span-2"><label class="text-xs text-gray-500">Base URL</label><input id="ai_base_url" value="${escapeHtml(cfg.base_url || '')}" class="w-full border rounded px-2 py-1 text-sm"></div>
+        <div><label class="text-xs text-gray-500">模式</label><select id="ai_mode" onchange="toggleAIMode()" class="w-full border rounded px-2 py-1 text-sm"><option value="chat" ${mode==='chat'?'selected':''}>Chat Completions</option><option value="assistant" ${mode==='assistant'?'selected':''}>Assistants API</option></select></div>
+        <div><label class="text-xs text-gray-500">模型</label><input id="ai_model" value="${escapeHtml(cfg.model || 'gpt-4.1-mini')}" class="w-full border rounded px-2 py-1 text-sm"></div>
+        <div><label class="text-xs text-gray-500">Temperature</label><input id="ai_temperature" type="number" step="0.1" value="${cfg.temperature ?? 0.7}" class="w-full border rounded px-2 py-1 text-sm"></div>
+        <div><label class="text-xs text-gray-500">Max Completion Tokens</label><input id="ai_max_tokens" type="number" value="${cfg.max_tokens || 2000}" class="w-full border rounded px-2 py-1 text-sm"></div>
+        <div><label class="text-xs text-gray-500">自动生成</label><select id="ai_auto_generate" class="w-full border rounded px-2 py-1 text-sm"><option value="0">关闭</option><option value="1" ${cfg.auto_generate ? 'selected' : ''}>开启</option></select></div>
+        <div class="col-span-2"><label class="text-xs text-gray-500">System Prompt</label><textarea id="ai_system_prompt" rows="4" class="w-full border rounded px-2 py-1 text-sm">${escapeHtml(cfg.system_prompt || '')}</textarea></div>
+      </div>
+      <div id="aiAssistantSection" class="mt-3 border-t pt-3 ${mode==='assistant'?'':'hidden'}">
+        <h5 class="text-sm font-bold text-gray-700 mb-2">Assistants 配置</h5>
+        <div class="grid grid-cols-2 gap-3">
+          <div class="col-span-2"><label class="text-xs text-gray-500">Assistant ID <span class="text-gray-400">(留空则自动创建)</span></label><input id="ai_assistant_id" value="${escapeHtml(cfg.assistant_id || '')}" class="w-full border rounded px-2 py-1 text-sm"></div>
+          <div class="col-span-2"><label class="text-xs text-gray-500">知识库文件 ID <span class="text-gray-400">(多个用逗号分隔)</span></label><input id="ai_file_ids" value="${escapeHtml(cfg.file_ids || '')}" class="w-full border rounded px-2 py-1 text-sm"></div>
+        </div>
+        <div class="mt-2">
+          <label class="text-xs text-gray-500">上传知识库文件</label>
+          <div class="flex gap-2 mt-1">
+            <input type="file" id="aiFileInput" class="text-xs border rounded px-2 py-1 flex-1" accept=".pdf,.txt,.md,.json,.csv,.docx,.pptx,.html">
+            <button onclick="uploadAIFile()" id="btnUploadFile" class="text-xs px-3 py-1 bg-green-600 text-white rounded hover:bg-green-700 whitespace-nowrap">上传文件</button>
+          </div>
+        </div>
+        <div id="aiFileList" class="mt-2 space-y-1">
+          <div class="text-xs text-gray-400">切换到此模式后，点击下方"加载文件列表"查看已上传的文件</div>
+        </div>
+        <div class="mt-3 flex gap-2 flex-wrap">
+          <button onclick="loadAIFiles()" class="text-xs px-3 py-1 bg-gray-200 rounded hover:bg-gray-300">加载文件列表</button>
+          <button onclick="createUpdateAssistant()" class="text-xs px-3 py-1 bg-purple-600 text-white rounded hover:bg-purple-700">创建/更新 Assistant</button>
+        </div>
+      </div>
+      <div class="mt-3 flex gap-2">
+        <button onclick="saveAIConfig()" class="text-xs px-3 py-1 bg-blue-600 text-white rounded">保存</button>
+        <button onclick="testAIConnection()" class="text-xs px-3 py-1 bg-gray-200 rounded">测试连接</button>
+      </div>`;
+    if (mode === 'assistant') {
+      // 不自动加载文件列表，避免 apiyi 等代理报错
+    }
+  } catch (err) { console.error(err); }
+}
+
+function toggleAIMode() {
+  const mode = document.getElementById('ai_mode').value;
+  document.getElementById('aiAssistantSection').classList.toggle('hidden', mode !== 'assistant');
+  // 用户手动切换到 Assistant 模式时，不清空也不自动加载文件列表，避免代理报错
+  if (mode === 'assistant') {
+    document.getElementById('aiFileList').innerHTML = '<div class="text-xs text-gray-400">点击"加载文件列表"查看已上传的文件</div>';
+  }
+}
+
+async function loadAIFiles() {
+  const listEl = document.getElementById('aiFileList');
+  try {
+    const files = await API.get('/api/ai/files');
+    if (files.length === 0) {
+      listEl.innerHTML = '<div class="text-xs text-gray-400">暂无已上传文件</div>';
+    } else {
+      listEl.innerHTML = files.map(f => `
+        <div class="flex items-center justify-between text-xs border rounded px-2 py-1 bg-gray-50">
+          <span>${escapeHtml(f.filename)} <span class="text-gray-400">(${formatSize(f.bytes)})</span></span>
+          <button onclick="deleteAIFile('${f.id}', this)" class="text-red-500 hover:underline">删除</button>
+        </div>`).join('');
+    }
+  } catch (err) {
+    listEl.innerHTML = '<div class="text-xs text-red-500">加载失败: ' + escapeHtml(err.message) + '</div>';
+  }
+}
+
+async function uploadAIFile() {
+  const input = document.getElementById('aiFileInput');
+  const btn = document.getElementById('btnUploadFile');
+  if (!input.files[0]) { notify('请选择文件', 'error'); return; }
+  btn.disabled = true;
+  btn.innerHTML = '<i class="fa fa-spinner fa-spin mr-1"></i>上传中...';
+  try {
+    const formData = new FormData();
+    formData.append('file', input.files[0]);
+    const res = await fetch('/api/ai/files/upload', { method: 'POST', body: formData });
+    if (!res.ok) { const t = await res.text(); let e; try { e = JSON.parse(t).error || t; } catch(_) { e = t; } throw new Error(e); }
+    const data = await res.json();
+    notify('文件已上传: ' + data.filename);
+    input.value = '';
+    // 自动追加 file_id
+    const fileIdsEl = document.getElementById('ai_file_ids');
+    const current = fileIdsEl.value.split(',').filter(Boolean);
+    current.push(data.id);
+    fileIdsEl.value = current.join(',');
+    loadAIFiles();
+  } catch (err) {
+    notify('上传失败: ' + err.message, 'error');
+  } finally {
+    btn.disabled = false;
+    btn.innerHTML = '上传文件';
+  }
+}
+
+async function deleteAIFile(fileId, btn) {
+  if (!confirm('确定删除该文件？')) return;
+  btn.disabled = true;
+  try {
+    await API.del('/api/ai/files/' + fileId);
+    notify('文件已删除');
+    // 从 file_ids 中移除
+    const fileIdsEl = document.getElementById('ai_file_ids');
+    fileIdsEl.value = fileIdsEl.value.split(',').filter(s => s.trim() !== fileId).join(',');
+    loadAIFiles();
+  } catch (err) {
+    notify('删除失败: ' + err.message, 'error');
+    btn.disabled = false;
+  }
+}
+
+async function createUpdateAssistant() {
+  const apiKey = document.getElementById('ai_api_key').value;
+  if (!apiKey) { notify('请先填写 API Key', 'error'); return; }
+  try {
+    // 先保存当前配置
+    await saveAIConfigSilent();
+    const res = await API.post('/api/ai/assistant', {});
+    document.getElementById('ai_assistant_id').value = res.assistant_id;
+    notify('Assistant ' + (res.assistant_id ? '已创建/更新: ' + res.assistant_id : '操作完成') + (res.file_count ? ' (关联 ' + res.file_count + ' 个文件)' : ''));
+  } catch (err) {
+    notify('操作失败: ' + err.message, 'error');
+  }
+}
+
+async function saveAIConfigSilent() {
+  const data = collectAIConfigData();
+  await API.put('/api/ai/config', data);
+}
+
+async function saveAIConfig() {
+  try {
+    const data = collectAIConfigData();
+    await API.put('/api/ai/config', data);
+    notify('AI 配置已保存');
+  } catch (err) {
+    notify('保存失败: ' + err.message, 'error');
+  }
+}
+
+function collectAIConfigData() {
+  return {
+    provider: document.getElementById('ai_provider').value,
+    label: document.getElementById('ai_label').value,
+    api_key: document.getElementById('ai_api_key').value,
+    base_url: document.getElementById('ai_base_url').value,
+    model: document.getElementById('ai_model').value,
+    temperature: parseFloat(document.getElementById('ai_temperature').value),
+    max_tokens: parseInt(document.getElementById('ai_max_tokens').value),
+    system_prompt: document.getElementById('ai_system_prompt').value,
+    auto_generate: parseInt(document.getElementById('ai_auto_generate').value),
+    mode: document.getElementById('ai_mode').value,
+    assistant_id: document.getElementById('ai_assistant_id')?.value || '',
+    file_ids: document.getElementById('ai_file_ids')?.value || ''
+  };
+}
+
+async function testAIConnection() {
+  const data = {
+    api_key: document.getElementById('ai_api_key').value,
+    base_url: document.getElementById('ai_base_url').value,
+    model: document.getElementById('ai_model').value
+  };
+  try {
+    await API.post('/api/ai/config/test', data);
+    notify('连接成功');
+  } catch (err) {
+    notify('连接失败: ' + err.message, 'error');
+  }
+}
+
+// ==================== 客户管理 ====================
+var CUSTOMER_COL_STORAGE_KEY = 'afterService.customerColumnWidths.v1';
+var CUSTOMER_COL_DEFAULTS = {
+  email: 220,
+  name: 140,
+  products: 320,
+  purchase: 120,
+  firstContact: 120,
+  lastContact: 120,
+  notes: 260
+};
+
+function getCustomerColumnWidths() {
+  var saved = {};
+  try { saved = JSON.parse(localStorage.getItem(CUSTOMER_COL_STORAGE_KEY) || '{}'); } catch (e) { saved = {}; }
+  var widths = {};
+  for (var key in CUSTOMER_COL_DEFAULTS) {
+    widths[key] = parseInt(saved[key] || CUSTOMER_COL_DEFAULTS[key], 10);
+  }
+  return widths;
+}
+
+function applyCustomerColumnWidths() {
+  var table = document.getElementById('customerTable');
+  if (!table) return;
+  var widths = getCustomerColumnWidths();
+  var total = 0;
+  for (var key in widths) {
+    var px = widths[key] + 'px';
+    total += widths[key];
+    var col = table.querySelector('col[data-customer-col="' + key + '"]');
+    var th = table.querySelector('th[data-customer-col="' + key + '"]');
+    if (col) col.style.width = px;
+    if (th) {
+      th.style.width = px;
+      th.style.minWidth = px;
+      th.style.maxWidth = px;
+    }
+    var cells = table.querySelectorAll('td[data-customer-col="' + key + '"]');
+    for (var i = 0; i < cells.length; i++) {
+      cells[i].style.width = px;
+      cells[i].style.minWidth = px;
+      cells[i].style.maxWidth = px;
+    }
+  }
+  table.style.width = total + 'px';
+  table.style.minWidth = total + 'px';
+}
+
+function initCustomerColumnResize() {
+  if (state.customerResizeInitialized) { applyCustomerColumnWidths(); return; }
+  var table = document.getElementById('customerTable');
+  if (!table) return;
+  var handles = table.querySelectorAll('.customer-col-resizer');
+  for (var i = 0; i < handles.length; i++) {
+    (function(handle) {
+      handle.addEventListener('mousedown', function(e) {
+        e.preventDefault();
+        e.stopPropagation();
+        var key = handle.getAttribute('data-customer-col');
+        var widths = getCustomerColumnWidths();
+        var startX = e.clientX;
+        var startWidth = widths[key] || CUSTOMER_COL_DEFAULTS[key];
+        handle.classList.add('active');
+        document.body.classList.add('customer-col-resizing');
+        function onMove(ev) {
+          var next = Math.max(80, startWidth + ev.clientX - startX);
+          widths[key] = next;
+          localStorage.setItem(CUSTOMER_COL_STORAGE_KEY, JSON.stringify(widths));
+          applyCustomerColumnWidths();
+        }
+        function onUp() {
+          handle.classList.remove('active');
+          document.body.classList.remove('customer-col-resizing');
+          document.removeEventListener('mousemove', onMove);
+          document.removeEventListener('mouseup', onUp);
+        }
+        document.addEventListener('mousemove', onMove);
+        document.addEventListener('mouseup', onUp);
+      });
+    })(handles[i]);
+  }
+  state.customerResizeInitialized = true;
+  applyCustomerColumnWidths();
+}
+
+function formatCustomerDate(value) {
+  if (!value) return '-';
+  return String(value).replace('T', ' ').substring(0, 10) || '-';
+}
+
+function customerTextCell(col, value, extraClass) {
+  var text = value || '-';
+  var oneLine = String(text).replace(/\n/g, ' / ');
+  return '<td data-customer-col="' + col + '" class="customer-cell customer-long-cell px-4 py-3 ' + extraClass + '" title="' + escapeHtml(text) + '" onclick="showCustomerCellPopover(' + escJs(col) + ',' + escJs(text) + ')">' + escapeHtml(oneLine) + '</td>';
+}
+
+function showCustomerCellPopover(title, text) {
+  var labels = { email: '邮箱', name: '客户名称', products: '购买的产品', notes: '备注' };
+  var old = document.getElementById('customerCellPopover');
+  if (old) old.remove();
+  var div = document.createElement('div');
+  div.id = 'customerCellPopover';
+  div.className = 'customer-popover-backdrop';
+  div.onclick = function(e) { if (e.target === div) closeCustomerCellPopover(); };
+  div.innerHTML = '<div class="customer-popover">' +
+    '<div class="px-4 py-3 border-b flex items-center justify-between bg-gray-50">' +
+      '<div class="text-sm font-bold text-gray-700">' + escapeHtml(labels[title] || title || '完整内容') + '</div>' +
+      '<button onclick="closeCustomerCellPopover()" class="text-gray-400 hover:text-gray-600 text-xl leading-none">&times;</button>' +
+    '</div>' +
+    '<div class="customer-popover-body p-4 text-sm text-gray-700">' + escapeHtml(text || '-') + '</div>' +
+    '<div class="px-4 py-3 border-t flex justify-end gap-2 bg-gray-50">' +
+      '<button onclick="doCopy(' + escJs(text || '') + ')" class="px-3 py-1.5 text-xs bg-blue-600 text-white rounded hover:bg-blue-700">复制</button>' +
+      '<button onclick="closeCustomerCellPopover()" class="px-3 py-1.5 text-xs border rounded hover:bg-white">关闭</button>' +
+    '</div>' +
+  '</div>';
+  document.body.appendChild(div);
+}
+
+function closeCustomerCellPopover() {
+  var el = document.getElementById('customerCellPopover');
+  if (el) el.remove();
+}
+
+async function loadCustomers() {
+  var params = new URLSearchParams();
+  var search = document.getElementById('customerSearch');
+  if (search && search.value.trim()) params.set('search', search.value.trim());
+  params.set('page', state.custPage);
+  params.set('pageSize', state.custPageSize);
+  try {
+    var res = await API.get('/api/customers?' + params.toString());
+    var customers = res.data || [];
+    document.getElementById('custCount').textContent = res.total || 0;
+    renderCustomerTable(customers);
+    renderCustomerPagination(res.total || 0);
+    initCustomerColumnResize();
+    applyCustomerColumnWidths();
+  } catch (err) {
+    console.error('加载客户列表失败:', err);
+  }
+}
+
+function renderCustomerTable(customers) {
+  var tbody = document.getElementById('customerTableBody');
+  if (customers.length === 0) {
+    tbody.innerHTML = '<tr><td colspan="7" class="text-center text-gray-400 py-12">暂无数据</td></tr>';
+    return;
+  }
+  var html = '';
+  for (var i = 0; i < customers.length; i++) {
+    var c = customers[i];
+    var productsText = c.products || '-';
+    html += '<tr class="border-b hover:bg-gray-50">' +
+      customerTextCell('email', c.email || '', 'text-xs text-blue-600') +
+      customerTextCell('name', c.customer_name || '-', 'text-sm') +
+      customerTextCell('products', productsText, 'text-xs text-gray-600') +
+      '<td data-customer-col="purchase" class="customer-cell px-4 py-3 text-xs text-gray-500">' + formatCustomerDate(c.first_purchase) + '</td>' +
+      '<td data-customer-col="firstContact" class="customer-cell px-4 py-3 text-xs text-gray-500">' + formatCustomerDate(c.created_at) + '</td>' +
+      '<td data-customer-col="lastContact" class="customer-cell px-4 py-3 text-xs text-gray-500">' + formatCustomerDate(c.last_update_time) + '</td>' +
+      '<td data-customer-col="notes" class="px-4 py-3"><div class="flex items-center gap-1"><input type="text" value="' + escapeHtml(c.notes || '') + '" data-email="' + escapeHtml(c.email) + '" class="customer-note flex-1 min-w-0 text-xs border rounded px-2 py-1 focus:outline-none focus:ring-1 focus:ring-blue-200 bg-yellow-50" placeholder="添加备注..."><button type="button" onclick="showCustomerCellPopover(' + escJs('notes') + ',' + escJs(c.notes || '') + ')" class="text-xs px-2 py-1 text-blue-600 hover:bg-blue-50 rounded">查看</button></div></td>' +
+      '</tr>';
+  }
+  tbody.innerHTML = html;
+
+  // 备注输入框自动保存
+  var notes = tbody.querySelectorAll('.customer-note');
+  for (var j = 0; j < notes.length; j++) {
+    (function(input) {
+      var timer;
+      input.addEventListener('input', function() {
+        clearTimeout(timer);
+        var email = input.getAttribute('data-email');
+        var val = input.value;
+        timer = setTimeout(function() {
+          API.put('/api/customers/' + encodeURIComponent(email) + '/notes', { notes: val }).catch(function() {});
+        }, 500);
+      });
+    })(notes[j]);
+  }
+}
+
+function renderCustomerPagination(total) {
+  var totalPages = Math.ceil(total / state.custPageSize) || 1;
+  state.custTotalPages = totalPages;
+  var el = document.getElementById('customerPagination');
+  if (totalPages <= 1) { el.classList.add('hidden'); return; }
+  el.classList.remove('hidden');
+  document.getElementById('customerPageInfo').textContent = '共 ' + total + ' 条 / ' + totalPages + ' 页';
+  var cp = state.custPage;
+  document.getElementById('btnCustFirst').disabled = cp <= 1;
+  document.getElementById('btnCustPrev').disabled = cp <= 1;
+  document.getElementById('btnCustNext').disabled = cp >= totalPages;
+  document.getElementById('btnCustLast').disabled = cp >= totalPages;
+
+  var nums = document.getElementById('customerPageNumbers');
+  var html = '';
+  var start = Math.max(1, cp - 2);
+  var end = Math.min(totalPages, cp + 2);
+  if (start > 1) html += '<span class=\"px-1\">...</span>';
+  for (var i = start; i <= end; i++) {
+    html += '<button onclick=\"goCustomerPage(' + i + ')\" class=\"w-7 h-7 rounded ' + (i === cp ? 'bg-blue-600 text-white' : 'hover:bg-gray-200') + '\">' + i + '</button>';
+  }
+  if (end < totalPages) html += '<span class=\"px-1\">...</span>';
+  nums.innerHTML = html;
+}
+
+function goCustomerPage(p) {
+  if (p < 1 || p > state.custTotalPages) return;
+  state.custPage = p;
+  loadCustomers();
+}
+
+// 客户搜索
+var custSearchTimer;
+document.addEventListener('DOMContentLoaded', function() {
+  var custSearch = document.getElementById('customerSearch');
+  if (custSearch) {
+    custSearch.addEventListener('input', function() {
+      clearTimeout(custSearchTimer);
+      state.custPage = 1;
+      custSearchTimer = setTimeout(loadCustomers, 300);
+    });
+  }
+});
+
+// ==================== 搜索 ====================
+let searchTimer;
+document.getElementById('globalSearch').addEventListener('input', function() {
+  clearTimeout(searchTimer);
+  state.convPage = 1;
+  searchTimer = setTimeout(loadConversations, 300);
+});
+
+// ==================== 备注自动保存 ====================
+document.getElementById('detailNotes').addEventListener('blur', saveNotes);
+
+// ==================== 工具函数 ====================
+function escapeHtml(str) {
+  if (!str) return '';
+  return String(str).replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;');
+}
+
+// 截断邮件正文：遇到发件人地址行后隐藏后续内容
+var EMAIL_SIGNATURE_MARKERS = ['contact-01@example.invalid', 'contact-02@example.invalid'];
+function truncateBody(bodyText) {
+  if (!bodyText) return { truncated: '', full: '', wasTruncated: false };
+  var lines = bodyText.split('\n');
+  var cutIndex = -1;
+  for (var i = 0; i < lines.length; i++) {
+    for (var j = 0; j < EMAIL_SIGNATURE_MARKERS.length; j++) {
+      if (lines[i].toLowerCase().indexOf(EMAIL_SIGNATURE_MARKERS[j].toLowerCase()) >= 0) {
+        cutIndex = i;
+        break;
+      }
+    }
+    if (cutIndex >= 0) break;
+  }
+  if (cutIndex >= 0) {
+    return {
+      truncated: lines.slice(0, cutIndex).join('\n'),
+      full: bodyText,
+      wasTruncated: true
+    };
+  }
+  return { truncated: bodyText, full: bodyText, wasTruncated: false };
+}
+
+function formatSize(bytes) {
+  if (!bytes) return '0 B';
+  const units = ['B', 'KB', 'MB', 'GB'];
+  let i = 0;
+  let size = bytes;
+  while (size >= 1024 && i < units.length - 1) { size /= 1024; i++; }
+  return size.toFixed(1) + ' ' + units[i];
+}
+
+function escJs(str) {
+  return "'" + String(str).replace(/\\/g, '\\\\').replace(/'/g, "\\'") + "'";
+}
+
+function doCopy(text) {
+  const ta = document.createElement('textarea');
+  ta.value = text;
+  ta.style.position = 'fixed';
+  ta.style.left = '-9999px';
+  document.body.appendChild(ta);
+  ta.select();
+  ta.setSelectionRange(0, 99999);
+  try {
+    document.execCommand('copy');
+    notify('已复制: ' + text);
+  } catch (e) {
+    notify('复制失败', 'error');
+  }
+  document.body.removeChild(ta);
+}
+
+// ==================== 初始化 ====================
+async function init() {
+  connectSSE();
+  await loadConversations();
+  await loadMailboxes();
+  await loadLabels();
+  await loadTemplates();
+}
+
+init();
+
+
+// ==================== Shopify ====================
+
+async function loadShopifyMessages() {
+  var params = new URLSearchParams();
+  params.set('page', state.smPage); params.set('pageSize', state.smPageSize);
+  if (state.smStatus !== 'all') params.set('status', state.smStatus);
+  var smEl = document.getElementById('shopifyList'); if (!smEl) return;
+  var df = document.getElementById('smDateFrom').value;
+  var dt = document.getElementById('smDateTo').value;
+  if (df) params.set('date_from', df); if (dt) params.set('date_to', dt);
+  var s = document.getElementById('shopifySearch');
+  if (s && s.value.trim()) params.set('search', s.value.trim());
+  try {
+    var res = await fetch('/api/shopify-messages?' + params.toString());
+    var data = await res.json();
+    if (data.stats) document.getElementById('smCountAll').textContent = data.stats.total;
+    renderShopifyList(data.data || []);
+    renderShopifyPagination(data.total, data.page, data.pageSize);
+    if (state.smSelectedId) {
+      var found = (data.data || []).find(function(m) { return m.id === state.smSelectedId; });
+      if (!found) clearShopifyDetail();
+    }
+  } catch (err) { console.error(err); }
+}
+
+function renderShopifyList(msgs) {
+  var el = document.getElementById('shopifyList');
+  if (!msgs.length) { el.innerHTML = '<div class="text-center text-gray-400 text-sm py-12">暂无留言</div>'; return; }
+  var h = '';
+  for (var i = 0; i < msgs.length; i++) {
+    var m = msgs[i], isActive = state.smSelectedId === m.id, isChecked = state.smSelectedIds.indexOf(m.id) >= 0;
+    var badge = m.status === '未处理' ? '<span class="status-badge badge-pending">未处理</span>' : '<span class="status-badge badge-replied">已处理</span>';
+    var time = (m.submit_time_clean || '').substring(0, 16);
+    h += '<div class="conv-item px-3 py-3 border-b cursor-pointer ' + (isActive ? 'active' : '') + '" onclick="selectShopifyMessage(' + m.id + ')">' +
+      '<div class="flex items-center justify-between mb-1"><div class="flex items-center gap-2">' +
+      '<input type="checkbox" ' + (isChecked ? 'checked' : '') + ' onclick="event.stopPropagation();toggleShopifyCheck(' + m.id + ',this)" style="width:14px;height:14px;">' + badge +
+      '</div><span class="text-xs text-gray-400">' + escapeHtml(time) + '</span></div>' +
+      '<div class="text-sm font-medium text-gray-800 truncate">' + escapeHtml(m.full_name || '未知客户') + '</div>' +
+      '<div class="text-xs text-gray-500 truncate">' + escapeHtml(m.email) + '</div>' +
+      (m.order_number ? '<div class="text-xs text-gray-400 font-mono truncate">订单: ' + escapeHtml(m.clean_order_number || m.order_number) + '</div>' : '') +
+      '<div class="text-xs text-gray-400 mt-1 truncate">' + escapeHtml((m.message || '').substring(0, 80)) + '</div></div>';
+  }
+  el.innerHTML = h; updateShopifyBatchBar();
+}
+
+function renderShopifyPagination(total, page, pageSize) {
+  var el = document.getElementById('shopifyPagination'), tp = Math.ceil(total / pageSize) || 1; state.smTotalPages = tp;
+  if (tp <= 1) { el.classList.add('hidden'); return; }
+  el.classList.remove('hidden');
+  document.getElementById('smPageInfo').textContent = '共 ' + total + ' 条 / ' + tp + ' 页';
+  var cp = state.smPage;
+  document.getElementById('smBtnFirst').disabled = cp <= 1;
+  document.getElementById('smBtnPrev').disabled = cp <= 1;
+  document.getElementById('smBtnNext').disabled = cp >= tp;
+  document.getElementById('smBtnLast').disabled = cp >= tp;
+  var h = '', start = Math.max(1, cp - 2), end = Math.min(tp, cp + 2);
+  for (var i = start; i <= end; i++) h += '<button onclick="goShopifyPage(' + i + ')" class="w-7 h-7 rounded ' + (i === cp ? 'bg-blue-600 text-white' : 'hover:bg-gray-200') + '">' + i + '</button>';
+  if (end < tp) h += '<span class="px-1">...</span>';
+  document.getElementById('smPageNumbers').innerHTML = h;
+}
+
+function goShopifyPage(p) { if (p < 1 || p > state.smTotalPages) return; state.smPage = p; loadShopifyMessages(); }
+
+function setShopifyStatusFilter(s) {
+  state.smStatus = s; state.smPage = 1;
+  document.getElementById('smFilterAll').className = 'px-2.5 py-1 text-xs rounded-full ' + (s === 'all' ? 'bg-blue-600 text-white font-medium' : 'bg-gray-100 text-gray-600 font-medium hover:bg-gray-200');
+  document.getElementById('smFilterPending').className = 'px-2.5 py-1 text-xs rounded-full ' + (s === '未处理' ? 'bg-orange-600 text-white font-medium' : 'bg-orange-100 text-orange-700 font-medium hover:bg-orange-200');
+  document.getElementById('smFilterDone').className = 'px-2.5 py-1 text-xs rounded-full ' + (s === '已处理' ? 'bg-green-600 text-white font-medium' : 'bg-green-100 text-green-700 font-medium hover:bg-green-200');
+  loadShopifyMessages();
+}
+
+function clearShopifyDateFilter() { document.getElementById('smDateFrom').value = ''; document.getElementById('smDateTo').value = ''; loadShopifyMessages(); }
+
+function selectShopifyMessage(id) {
+  state.smSelectedId = id; loadShopifyMessages();
+  fetch('/api/shopify-messages/' + id).then(function(r) { return r.json(); }).then(function(m) { renderShopifyDetail(m); }).catch(function() {});
+}
+
+function renderShopifyDetail(m) {
+  document.getElementById('shopifyEmptyState').classList.add('hidden'); document.getElementById('shopifyEmptyState').style.display = 'none';
+  document.getElementById('shopifyDetailContent').classList.remove('hidden'); document.getElementById('shopifyDetailContent').style.display = 'flex';
+  document.getElementById('smDetailStatus').textContent = m.status;
+  document.getElementById('smDetailStatus').className = 'status-badge ' + (m.status === '未处理' ? 'badge-pending' : 'badge-replied');
+  document.getElementById('smDetailStatusSelect').value = m.status;
+  document.getElementById('smDetailName').textContent = m.full_name || '未知客户';
+  document.getElementById('smDetailEmail').innerHTML = (m.email ? escapeHtml(m.email) + ' <i class="fa fa-copy text-gray-400 hover:text-blue-600 cursor-pointer text-xs" onclick="event.stopPropagation();doCopy(' + escJs(m.email) + ')" title="点击复制"></i>' : '');
+  document.getElementById('smDetailOrder').innerHTML = m.order_number ? '订单: ' + escapeHtml(m.clean_order_number || m.order_number) + ' <i class="fa fa-copy text-gray-400 hover:text-blue-600 cursor-pointer text-xs" onclick="event.stopPropagation();doCopy(' + escJs(m.clean_order_number || m.order_number) + ')" title="点击复制"></i>' : '';
+  document.getElementById('smDetailTime').textContent = m.submit_time_clean || '';
+  document.getElementById('smDetailMessage').textContent = m.message || '';
+  document.getElementById('smDetailNotes').value = m.notes || '';
+  var fd = document.getElementById('smDetailFile');
+  if (m.file_upload) { fd.classList.remove('hidden'); document.getElementById('smDetailFileLink').href = m.file_upload; }
+  else { fd.classList.add('hidden'); }
+  document.getElementById('smReplySubject').value = ''; document.getElementById('smReplyText').value = '';
+  document.getElementById('smAiInstruction').value = ''; document.getElementById('smReplyTextTemplate').value = ''; document.getElementById('smTemplateSubject').value = '';
+  document.getElementById('smReplyAttachments').value = '';
+  smReplyDirectFiles = [];
+  smReplyTemplateAttachments = [];
+  renderSmAttachments();
+  document.getElementById('smTemplateAttachmentHint').classList.add('hidden');
+  document.getElementById('smReplyMailbox').textContent = state.smReplyMailbox;
+  document.getElementById('smOrderList').innerHTML = '<div class="text-xs text-gray-400 text-center py-3">暂无订单数据</div>';
+}
+
+function clearShopifyDetail() {
+  state.smSelectedId = null;
+  document.getElementById('shopifyEmptyState').classList.remove('hidden'); document.getElementById('shopifyEmptyState').style.display = 'flex';
+  document.getElementById('shopifyDetailContent').classList.add('hidden'); document.getElementById('shopifyDetailContent').style.display = 'none';
+}
+
+async function changeShopifyStatus() {
+  var ns = document.getElementById('smDetailStatusSelect').value;
+  try {
+    var r = await fetch('/api/shopify-messages/' + state.smSelectedId, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ status: ns }) });
+    var m = await r.json(); renderShopifyDetail(m); loadShopifyMessages();
+  } catch (e) { console.error(e); }
+}
+
+async function saveShopifyNotes() {
+  if (!state.smSelectedId) return;
+  try { await fetch('/api/shopify-messages/' + state.smSelectedId, { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ notes: document.getElementById('smDetailNotes').value }) }); }
+  catch (e) { console.error(e); }
+}
+
+function toggleShopifyCheck(id, cb) {
+  if (cb.checked) { if (state.smSelectedIds.indexOf(id) < 0) state.smSelectedIds.push(id); }
+  else { state.smSelectedIds = state.smSelectedIds.filter(function(x) { return x !== id; }); }
+  updateShopifyBatchBar();
+}
+
+function updateShopifyBatchBar() {
+  var bar = document.getElementById('shopifyBatchBar'), cnt = state.smSelectedIds.length;
+  document.getElementById('smBatchCount').textContent = cnt;
+  bar.style.display = cnt > 0 ? 'flex' : 'none';
+}
+
+function clearShopifySelection() {
+  state.smSelectedIds = [];
+  var cbs = document.querySelectorAll('.shopify-checkbox');
+  for (var i = 0; i < cbs.length; i++) { if (cbs[i]) cbs[i].checked = false; }
+  updateShopifyBatchBar();
+}
+
+async function shopifyBatchChangeStatus(st) {
+  try {
+    await fetch('/api/shopify-messages/batch/status', { method: 'PATCH', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ ids: state.smSelectedIds, status: st }) });
+    state.smSelectedIds = []; loadShopifyMessages();
+  } catch (e) { console.error(e); }
+}
+
+async function queryShopifyOrder() {
+  if (!state.smSelectedId) return;
+  document.getElementById('smInfoLoading').classList.remove('hidden');
+  try {
+    // 先从 API 获取消息的清洗后订单号（与 generateShopifyAI 保持一致，使用 clean_order_number）
+    var mr = await fetch('/api/shopify-messages/' + state.smSelectedId);
+    var msg = await mr.json();
+    var on = msg.clean_order_number || msg.order_number || '';
+    if (!on) { document.getElementById('smInfoLoading').classList.add('hidden'); document.getElementById('smOrderList').innerHTML = '<div class="text-xs text-gray-400 text-center py-3">此留言无订单号</div>'; return; }
+    var r = await fetch('/api/orders/query', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ order_id: on }) });
+    var d = await r.json(); document.getElementById('smInfoLoading').classList.add('hidden');
+    if (d.success && d.data && d.data.length) {
+      var h = '';
+      for (var i = 0; i < d.data.length; i++) {
+        var o = d.data[i];
+        h += '<div class="text-xs p-2 bg-white rounded border"><div class="font-medium text-gray-700">' + escapeHtml(o.product_name || '未知产品') + '</div><div class="text-gray-500 mt-1">购买日期: ' + (o.purchase_date || '--') + '</div><div class="text-gray-500">金额: ' + escapeHtml(o.order_amount || '--') + '</div>' + (o.error ? '<div class="text-red-400">' + escapeHtml(o.error) + '</div>' : '') + '</div>';
+      }
+      document.getElementById('smOrderList').innerHTML = h;
+    } else { document.getElementById('smOrderList').innerHTML = '<div class="text-xs text-gray-400 text-center py-3">未找到订单信息</div>'; }
+  } catch (e) { document.getElementById('smInfoLoading').classList.add('hidden'); }
+}
+
+async function generateShopifyAI() {
+  if (!state.smSelectedId) return;
+  var btn = document.getElementById('smBtnGenerate'); btn.disabled = true; btn.innerHTML = '<i class="fa fa-spinner fa-spin mr-1"></i>生成中...';
+  try {
+    var mr = await fetch('/api/shopify-messages/' + state.smSelectedId); var msg = await mr.json();
+    var r = await fetch('/api/ai/generate-for-shopify', { method: 'POST', headers: { 'Content-Type': 'application/json' }, body: JSON.stringify({ message_id: state.smSelectedId, customer_name: msg.full_name, order_number: msg.clean_order_number || msg.order_number, message: msg.message, instruction: document.getElementById('smAiInstruction').value }) });
+    if (!r.ok) { var ed = await r.json(); throw new Error(ed.error || '生成失败'); }
+    var d = await r.json();
+    document.getElementById('smReplyText').value = d.draft_text || '';
+    if (!document.getElementById('smReplySubject').value) document.getElementById('smReplySubject').value = 'Re: 关于您的留言' + (msg.order_number ? ' - 订单' + (msg.clean_order_number || msg.order_number) : '');
+  } catch (e) { alert('AI 生成失败: ' + e.message); }
+  btn.disabled = false; btn.innerHTML = '<i class="fa fa-magic mr-1"></i>生成 AI 回复';
+}
+
+function switchShopifyReplyTab(tab) {
+  state.smReplyTab = tab;
+  document.getElementById('smAiMode').classList.toggle('hidden', tab !== 'ai');
+  document.getElementById('smTemplateMode').classList.toggle('hidden', tab !== 'template');
+  document.getElementById('smTabAI').className = 'px-3 py-1 rounded-l text-xs ' + (tab === 'ai' ? 'bg-purple-600 text-white font-medium' : 'bg-purple-200 text-purple-700 font-medium');
+  document.getElementById('smTabTemplate').className = 'px-3 py-1 rounded-r text-xs ' + (tab === 'template' ? 'bg-purple-600 text-white font-medium' : 'bg-purple-200 text-purple-700 font-medium');
+  document.getElementById('smBtnSendAI').classList.toggle('hidden', tab !== 'ai');
+  document.getElementById('smBtnSendTemplate').classList.toggle('hidden', tab !== 'template');
+  if (tab !== 'template') {
+    document.getElementById('smTemplateAttachmentHint').classList.add('hidden');
+  }
+}
+
+function filterShopifyTemplates() {
+  var input = document.getElementById('smTemplateSearch');
+  var dropdown = document.getElementById('smTemplateDropdown');
+  var keyword = (input.value || '').toLowerCase();
+  var list = window._tplList || [];
+  var filtered = list.filter(function(t) {
+    return !keyword || (t.title || '').toLowerCase().indexOf(keyword) >= 0;
+  });
+  var html = '';
+  if (filtered.length === 0) {
+    html = '<div class="px-3 py-2 text-xs text-gray-400">无匹配模板</div>';
+  } else {
+    for (var i = 0; i < filtered.length; i++) {
+      var title = escapeHtml(filtered[i].title);
+      html += '<div class="px-3 py-2 text-sm cursor-pointer hover:bg-purple-50 border-b border-gray-50" onclick="selectShopifyTemplate(' + filtered[i].id + ',\'' + title + '\')">' + title + '</div>';
+    }
+  }
+  dropdown.innerHTML = html;
+  dropdown.classList.remove('hidden');
+}
+
+function selectShopifyTemplate(id, title) {
+  document.getElementById('smTemplateSelect').value = id;
+  document.getElementById('smTemplateSearch').value = title || '';
+  document.getElementById('smTemplateDropdown').classList.add('hidden');
+  var t = (window._tplList || []).find(function(x) { return x.id === id; });
+  if (t) {
+    document.getElementById('smTemplateSubject').value = t.subject || '';
+    document.getElementById('smReplyTextTemplate').value = t.body || '';
+  }
+  var hint = document.getElementById('smTemplateAttachmentHint');
+  if (t && t.attachment) {
+    var tplAttachments = t.attachment.split(',').filter(Boolean);
+    hint.textContent = '模板附件 (' + tplAttachments.length + '个): ' + tplAttachments.map(function(a) { return attachmentDisplayName(a); }).join(', ');
+    hint.classList.remove('hidden');
+    smReplyTemplateAttachments = tplAttachments.slice();
+    renderSmAttachments();
+  } else {
+    hint.classList.add('hidden');
+    smReplyTemplateAttachments = [];
+    renderSmAttachments();
+  }
+}
+
+async function sendShopifyReply() {
+  if (!state.smSelectedId) return;
+  var subj = document.getElementById('smReplySubject').value.trim();
+  var body = document.getElementById('smReplyText').value.trim();
+  if (!body) { alert('请输入邮件正文'); return; }
+  if (!confirm('确认使用 ' + state.smReplyMailbox + ' 发送邮件？')) return;
+  var btn = document.getElementById('smBtnSendAI'); btn.disabled = true; btn.innerHTML = '<i class="fa fa-spinner fa-spin mr-1"></i>发送中...';
+  try {
+    var fd = buildSmFormData(body, subj);
+    var r = await fetch('/api/shopify-messages/' + state.smSelectedId + '/send', { method: 'POST', body: fd });
+    var d = await r.json();
+    if (d.success) {
+      document.getElementById('smReplyText').value = '';
+      document.getElementById('smReplySubject').value = '';
+      document.getElementById('smReplyAttachments').value = '';
+      smReplyDirectFiles = [];
+      smReplyTemplateAttachments = [];
+      renderSmAttachments();
+      notify('邮件发送成功，已标记为已处理', 'success'); clearShopifyDetail(); loadShopifyMessages();
+    }
+    else { notify('发送失败: ' + (d.error || '未知错误'), 'error'); }
+  } catch (e) { notify('发送失败: ' + e.message, 'error'); }
+  btn.disabled = false; btn.innerHTML = '<i class="fa fa-paper-plane mr-1"></i>发送邮件';
+}
+
+async function sendShopifyReplyTemplate() {
+  if (!state.smSelectedId) return;
+  var subj = document.getElementById('smTemplateSubject').value.trim();
+  var body = document.getElementById('smReplyTextTemplate').value.trim();
+  if (!body) { alert('请选择模板'); return; }
+  if (!confirm('确认使用 ' + state.smReplyMailbox + ' 发送邮件？')) return;
+  var btn = document.getElementById('smBtnSendTemplate'); btn.disabled = true; btn.innerHTML = '<i class="fa fa-spinner fa-spin mr-1"></i>发送中...';
+  try {
+    var fd = buildSmFormData(body, subj);
+    var r = await fetch('/api/shopify-messages/' + state.smSelectedId + '/send', { method: 'POST', body: fd });
+    var d = await r.json();
+    if (d.success) {
+      document.getElementById('smReplyTextTemplate').value = '';
+      document.getElementById('smTemplateSubject').value = '';
+      document.getElementById('smReplyAttachments').value = '';
+      smReplyDirectFiles = [];
+      smReplyTemplateAttachments = [];
+      renderSmAttachments();
+      document.getElementById('smTemplateAttachmentHint').classList.add('hidden');
+      notify('邮件发送成功，已标记为已处理', 'success'); clearShopifyDetail(); loadShopifyMessages();
+    }
+    else { notify('发送失败: ' + (d.error || '未知错误'), 'error'); }
+  } catch (e) { notify('发送失败: ' + e.message, 'error'); }
+  btn.disabled = false; btn.innerHTML = '<i class="fa fa-paper-plane mr-1"></i>发送邮件';
+}
+
+(function() {
+  var si = document.getElementById('shopifySearch');
+  if (si) { var st; si.addEventListener('input', function() { clearTimeout(st); st = setTimeout(function() { state.smPage = 1; loadShopifyMessages(); }, 400); }); }
+})();
+
+</script>
+
+<!-- ===== 模板编辑对话框 ===== -->
+<div id="tplDialog" class="hidden fixed inset-0 bg-black bg-opacity-50 z-50 flex items-center justify-center">
+  <div class="bg-white rounded-xl shadow-2xl w-[640px] max-h-[85vh] flex flex-col">
+    <div class="px-5 py-4 border-b flex items-center justify-between">
+      <h3 class="text-lg font-bold" id="tplDialogTitle">添加模板</h3>
+      <button onclick="closeTemplateDialog()" class="text-gray-400 hover:text-gray-600 text-xl">&times;</button>
+    </div>
+    <div class="flex-1 overflow-y-auto p-5 space-y-3">
+      <div>
+        <label class="text-xs text-gray-500">模板名称</label>
+        <input id="tplTitle" class="w-full border rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-200" placeholder="给模板起个名字">
+      </div>
+      <div>
+        <label class="text-xs text-gray-500">邮件主题</label>
+        <input id="tplSubject" onfocus="tplLastFocusedField=this" class="w-full border rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-200" placeholder="邮件主题，支持 {customer_name} {order_id} 变量">
+      </div>
+      <div>
+        <label class="text-xs text-gray-500">关联邮箱</label>
+        <select id="tplMailbox" class="w-full border rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-200">
+          <option value="">通用（所有邮箱）</option>
+        </select>
+      </div>
+      <div>
+        <label class="text-xs text-gray-500">插入占位符</label>
+        <select id="tplPlaceholder" onchange="insertPlaceholder(this)" class="w-full border rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-200">
+          <option value="">-- 选择占位符 --</option>
+          <option value="{customer_name}">{customer_name} - 客户名称（英文）</option>
+          <option value="{客户名称}">{客户名称} - 客户名称（中文）</option>
+          <option value="{order_id}">{order_id} - 订单号（英文）</option>
+          <option value="{订单号}">{订单号} - 订单号（中文）</option>
+        </select>
+      </div>
+      <div>
+        <label class="text-xs text-gray-500">邮件正文</label>
+        <textarea id="tplBody" onfocus="tplLastFocusedField=this" rows="8" class="w-full border rounded px-3 py-2 text-sm focus:outline-none focus:ring-2 focus:ring-blue-200 resize-none" placeholder="邮件正文，支持 {customer_name} {order_id} 等变量..."></textarea>
+      </div>
+      <div>
+        <label class="text-xs text-gray-500">附件</label>
+        <div class="flex gap-2">
+          <input type="file" id="tplAttachmentInput" class="text-xs border rounded px-2 py-1 flex-1">
+          <button onclick="uploadTemplateAttachment()" class="text-xs px-3 py-1 bg-green-600 text-white rounded hover:bg-green-700 whitespace-nowrap">上传</button>
+        </div>
+        <div id="tplAttachmentInfo" class="text-xs text-gray-400 mt-1"></div>
+        <div id="tplAttachmentActions" class="hidden mt-1 flex gap-2">
+          <a id="tplAttachmentPreview" href="#" target="_blank" class="text-xs px-2 py-1 bg-blue-50 text-blue-600 rounded hover:bg-blue-100 no-underline">预览</a>
+          <a id="tplAttachmentDownload" href="#" class="text-xs px-2 py-1 bg-gray-50 text-gray-600 rounded hover:bg-gray-100 no-underline">下载</a>
+          <button onclick="deleteTemplateAttachment()" class="text-xs px-2 py-1 bg-red-50 text-red-500 rounded hover:bg-red-100">删除</button>
+        </div>
+      </div>
+    </div>
+    <div class="px-5 py-3 border-t flex justify-between">
+      <button id="btnDeleteTpl" onclick="deleteTemplate()" class="px-4 py-2 bg-red-50 text-red-600 text-sm rounded-lg hover:bg-red-100 transition hidden">
+        <i class="fa fa-trash mr-1"></i>删除
+      </button>
+      <div class="flex gap-2 ml-auto">
+        <button onclick="closeTemplateDialog()" class="px-4 py-2 border text-sm rounded-lg hover:bg-gray-50">取消</button>
+        <button onclick="saveTemplate()" class="px-4 py-2 bg-blue-600 text-white text-sm rounded-lg hover:bg-blue-700">保存</button>
+      </div>
+    </div>
+  </div>
+</div>
+
+</body>
+</html>

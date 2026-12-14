@@ -1,0 +1,30 @@
+# Local dependencies and runtime
+node_modules/
+__pycache__/
+.venv/
+.pytest_cache/
+*.py[cod]
+*.egg-info/
+
+# Credentials and local service configuration
+.env
+.env.*
+!*.env.example
+!**/.env.example
+config.json
+*.local
+*.pem
+*.key
+
+# Private data and generated results
+/data/
+/outputs/
+/tmp/
+/backups/
+/logs/
+*.sqlite*
+*.db
+*.db-*
+*.log
+.DS_Store
+Thumbs.db
